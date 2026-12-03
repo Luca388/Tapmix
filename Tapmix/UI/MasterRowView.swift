@@ -37,7 +37,7 @@ struct MasterRowView: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .opacity(monitor.isMasterMuted ? 0.6 : 1)
-        .help("재생 중인 모든 앱의 볼륨을 같은 비율로 조절합니다")
+        .help("모든 앱의 볼륨을 같은 비율로 조절합니다")
         .contentShape(Rectangle())
         .contextMenu {
             Button("마스터 볼륨 기본값으로 초기화") { monitor.resetMaster() }

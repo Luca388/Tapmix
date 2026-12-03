@@ -81,8 +81,16 @@ final class AudioProcessMonitor {
     private let ownPID = ProcessInfo.processInfo.processIdentifier
 
     private var taps: [pid_t: ProcessTap] = [:]
+    /// 마스터가 켜져 있을 때 개별 볼륨이 없는 모든 앱을 한 번에 처리하는 공유 탭
+    private var masterTap: ProcessTap?
     private var systemListeners: [PropertyListener] = []
     private var processListeners: [AudioObjectID: PropertyListener] = [:]
+    /// Core Audio 에 등록된 (자기 자신 제외) 모든 프로세스 ID.
+    /// macOS 에서 kAudioProcessPropertyIsRunningOutput 리스너가 발화하지 않는 경우가 있어
+    /// 주기적으로 재생 상태 변화를 확인하는 데 쓴다.
+    private var trackedProcessIDs: [AudioObjectID] = []
+    private var playingProcessIDs: Set<AudioObjectID> = []
+    private var playbackPollTick = 0
     private var meterTimer: Timer?
     // 아래 settings / recentlyAdjusted / masterVolume / isMasterMuted 는 현재 장치(deviceUID)의 값이다.
     // 저장할 때 profiles[deviceUID] 에 되돌려 쓰고, 장치가 바뀌면 새 장치의 프로필을 불러온다.
@@ -169,17 +177,15 @@ final class AudioProcessMonitor {
         saveSettings()
     }
 
-    /// 마스터가 원음이 아니면(100% 미만 또는 음소거) 소리를 내는 모든 앱에 탭이 필요하다
+    /// 마스터가 원음이 아니면(100% 미만 또는 음소거) 개별 볼륨이 없는 모든 앱에 마스터 탭이 필요하다
     var isMasterActive: Bool { isMasterMuted || masterVolume < 1 }
+
+    private var masterGain: Float {
+        isMasterMuted ? 0 : VolumeCurve.gain(for: masterVolume)
+    }
 
     func gain(for app: AudioApp) -> Float {
         (app.isMuted || isMasterMuted) ? 0 : VolumeCurve.gain(for: app.volume) * VolumeCurve.gain(for: masterVolume)
-    }
-
-    /// 탭이 필요한 앱: 볼륨을 직접 바꾼 앱, 또는 마스터가 켜져 있을 때 재생 중인 앱.
-    /// 마스터 때문에 한 번 건 탭은 재생이 멈춰도 유지한다 — 재생/정지마다 탭을 다시 만들지 않도록.
-    private func wantsTap(_ app: AudioApp) -> Bool {
-        app.hasCustomVolume || (isMasterActive && (app.isPlaying || taps[app.id] != nil))
     }
 
     /// 100% 근처는 정확히 1 로 붙인다. 슬라이더로 정확히 1.0 을 맞추기 어려운데, 1 이어야 탭이 해제된다.
@@ -195,6 +201,7 @@ final class AudioProcessMonitor {
         for app in apps {
             taps[app.id]?.control.gain.store(gain(for: app), ordering: .relaxed)
         }
+        masterTap?.control.gain.store(masterGain, ordering: .relaxed)
         if isMasterActive {
             syncTaps()
         } else {
@@ -268,13 +275,13 @@ final class AudioProcessMonitor {
             tap.control.gain.store(gain(for: app), ordering: .relaxed)
         }
 
-        if wantsTap(app) {
+        if app.hasCustomVolume {
             pendingTapCleanup?.cancel()
             pendingTapCleanup = nil
             if taps[app.id] == nil { syncTaps() }
         } else if taps[app.id] != nil {
-            // 100% 로 돌아왔으면 탭을 뗀다. 슬라이더를 100% 근처에서 흔들 때 탭을 반복 생성/해제하지
-            // 않도록 잠깐 기다린다. 그동안은 게인 1.0 으로 통과시키므로 소리는 원음 그대로다.
+            // 100% 로 돌아왔으면 개별 탭을 뗀다 (마스터가 켜져 있으면 마스터 탭으로 합류).
+            // 슬라이더를 100% 근처에서 흔들 때 탭을 반복 생성/해제하지 않도록 잠깐 기다린다.
             scheduleTapCleanup()
         }
 
@@ -327,14 +334,21 @@ final class AudioProcessMonitor {
             var fallbackBundleID: String?
         }
         var groups: [pid_t: Group] = [:]
-        var seenProcessIDs = Set<AudioObjectID>()
+        var allTrackedIDs: [AudioObjectID] = []
+        var currentPlayingIDs = Set<AudioObjectID>()
 
         for process in processes {
             guard let pid = try? process.pid, pid != ownPID else { continue }
             let owner = Self.responsiblePID(for: pid)
             guard owner != ownPID else { continue }
 
+            allTrackedIDs.append(process.id)
+            registerProcessListener(for: process.id)
+
             let isPlaying = (try? process.isRunningOutput) ?? false
+            if isPlaying {
+                currentPlayingIDs.insert(process.id)
+            }
             let running = NSRunningApplication(processIdentifier: owner)
             // Dock 에 뜨는 일반 앱이거나 지금 소리를 내는 것만. 데몬/헬퍼 수십 개는 숨긴다.
             guard isPlaying || running?.activationPolicy == .regular else { continue }
@@ -347,9 +361,6 @@ final class AudioProcessMonitor {
                 group.fallbackBundleID = bundleID
             }
             groups[owner] = group
-
-            seenProcessIDs.insert(process.id)
-            registerProcessListener(for: process.id)
         }
 
         var next: [AudioApp] = []
@@ -374,7 +385,10 @@ final class AudioProcessMonitor {
         apps = sorted(next)
         log.notice("refresh: \(next.count, privacy: .public) apps, playing=\(next.filter(\.isPlaying).map(\.name).joined(separator: ","), privacy: .public) permission=\(String(describing: self.permission.status), privacy: .public)")
 
-        for id in processListeners.keys where !seenProcessIDs.contains(id) {
+        trackedProcessIDs = allTrackedIDs
+        playingProcessIDs = currentPlayingIDs
+        let trackedSet = Set(allTrackedIDs)
+        for id in processListeners.keys where !trackedSet.contains(id) {
             processListeners[id] = nil
         }
         syncTaps()
@@ -404,16 +418,18 @@ final class AudioProcessMonitor {
 
     // MARK: - Taps
 
-    /// 볼륨/음소거를 바꾼 앱 (마스터가 켜져 있으면 재생 중인 앱도) 에만 탭을 유지하고 나머지는 뗀다.
-    /// 프로세스 구성이 바뀐 앱은 탭을 다시 만든다.
+    /// 볼륨/음소거를 직접 바꾼 앱은 개별 탭으로, 마스터가 켜져 있을 때 나머지 모든 앱은
+    /// 마스터 탭 하나로 묶어 관리한다. 프로세스 구성이 바뀌면 인플레이스 갱신을 먼저 시도하고
+    /// 실패하면 새 탭을 먼저 띄운 뒤 이전 탭을 떼어 소리가 원음으로 튀지 않게 한다.
     private func syncTaps() {
-        let needed = apps.filter(wantsTap)
+        let needed = apps.filter(\.hasCustomVolume)
         let neededPIDs = Set(needed.map(\.id))
+        let masterProcessIDs: [AudioObjectID] = isMasterActive
+            ? Array(Set(apps.filter { !$0.hasCustomVolume }.flatMap(\.processIDs))).sorted()
+            : []
 
-        for pid in taps.keys where !neededPIDs.contains(pid) {
-            removeTap(for: pid)
-        }
-        guard !needed.isEmpty else {
+        guard !needed.isEmpty || !masterProcessIDs.isEmpty else {
+            removeAllTaps()
             errorMessage = nil
             return
         }
@@ -430,9 +446,30 @@ final class AudioProcessMonitor {
         }
 
         var failure: String?
+
+        // 1. 개별 볼륨/음소거 앱의 탭을 먼저 확보 (마스터 탭에서 빠지기 전에 뮤트를 이어받도록)
         for app in needed {
-            if let existing = taps[app.id], existing.processIDs == app.processIDs { continue }
-            taps[app.id]?.release()
+            if let existing = taps[app.id] {
+                if existing.processIDs == app.processIDs { continue }
+                do {
+                    try existing.updateProcessIDs(app.processIDs)
+                    log.notice("tap updated for \(app.name, privacy: .public) procs=\(app.processIDs, privacy: .public)")
+                    continue
+                } catch {
+                    do {
+                        let replacement = try ProcessTap(processIDs: app.processIDs, gain: gain(for: app))
+                        existing.release()
+                        taps[app.id] = replacement
+                        log.notice("tap recreated for \(app.name, privacy: .public) procs=\(app.processIDs, privacy: .public)")
+                    } catch {
+                        existing.release()
+                        taps[app.id] = nil
+                        failure = "\(app.name): \(error.localizedDescription)"
+                        log.error("tap FAILED for \(app.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    }
+                    continue
+                }
+            }
             do {
                 taps[app.id] = try ProcessTap(processIDs: app.processIDs, gain: gain(for: app))
                 log.notice("tap OK for \(app.name, privacy: .public) procs=\(app.processIDs, privacy: .public)")
@@ -442,6 +479,45 @@ final class AudioProcessMonitor {
                 log.error("tap FAILED for \(app.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
+
+        // 2. 마스터 탭 갱신 (개별 탭이 해제되기 전에 합류시켜 100% 튐 방지)
+        if masterProcessIDs.isEmpty {
+            removeMasterTap()
+        } else if let existing = masterTap {
+            if existing.processIDs != masterProcessIDs {
+                do {
+                    try existing.updateProcessIDs(masterProcessIDs)
+                    log.notice("master tap updated procs=\(masterProcessIDs, privacy: .public)")
+                } catch {
+                    do {
+                        let replacement = try ProcessTap(processIDs: masterProcessIDs, gain: masterGain)
+                        existing.release()
+                        masterTap = replacement
+                        log.notice("master tap recreated procs=\(masterProcessIDs, privacy: .public)")
+                    } catch {
+                        existing.release()
+                        masterTap = nil
+                        failure = failure ?? "모든 앱: \(error.localizedDescription)"
+                        log.error("master tap FAILED: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
+            }
+        } else {
+            do {
+                masterTap = try ProcessTap(processIDs: masterProcessIDs, gain: masterGain)
+                log.notice("master tap OK procs=\(masterProcessIDs, privacy: .public)")
+            } catch {
+                masterTap = nil
+                failure = failure ?? "모든 앱: \(error.localizedDescription)"
+                log.error("master tap FAILED: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+
+        // 3. 더 이상 개별 탭이 필요 없는 앱의 탭 정리
+        for pid in taps.keys where !neededPIDs.contains(pid) {
+            removeTap(for: pid)
+        }
+
         errorMessage = failure
     }
 
@@ -456,14 +532,27 @@ final class AudioProcessMonitor {
         log.notice("tap removed for pid \(pid, privacy: .public)")
     }
 
+    private func removeMasterTap() {
+        guard let tap = masterTap else { return }
+        tap.release()
+        masterTap = nil
+        log.notice("master tap removed")
+    }
+
     private func removeAllTaps() {
         for tap in taps.values { tap.release() }
         taps = [:]
+        removeMasterTap()
     }
 
     private var debugTick = 0
 
     private func updateLevels() {
+        playbackPollTick += 1
+        if playbackPollTick >= 15 {
+            playbackPollTick = 0
+            checkPlaybackChanges()
+        }
         #if DEBUG
         debugTick += 1
         if debugTick % 60 == 0 {
@@ -481,6 +570,18 @@ final class AudioProcessMonitor {
             if next != apps[index].level {
                 apps[index].level = next
             }
+        }
+    }
+
+    private func checkPlaybackChanges() {
+        var currentPlaying = Set<AudioObjectID>()
+        for id in trackedProcessIDs {
+            if (try? AudioHardwareProcess(id: id).isRunningOutput) == true {
+                currentPlaying.insert(id)
+            }
+        }
+        if currentPlaying != playingProcessIDs {
+            refresh()
         }
     }
 

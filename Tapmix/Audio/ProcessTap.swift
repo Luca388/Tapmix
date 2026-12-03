@@ -33,7 +33,7 @@ final class ProcessTap {
     /// 우리가 만드는 aggregate device 의 UID 접두사. 장치 목록에서 자기 자신을 걸러낼 때 쓴다.
     static let aggregateUIDPrefix = "com.yu.Tapmix.tap."
 
-    let processIDs: [AudioObjectID]
+    private(set) var processIDs: [AudioObjectID]
     let control: TapControl
 
     private let system = AudioHardwareSystem.shared
@@ -135,6 +135,21 @@ final class ProcessTap {
         guard let tap, let tapDescription else { return }
         tapDescription.muteBehavior = muted ? .muted : .unmuted
         try tap.setDescription(tapDescription)
+    }
+
+    /// 기존 탭의 대상 프로세스 목록을 제자리에서 갱신한다 (aggregate 재생성 없이).
+    func updateProcessIDs(_ newProcessIDs: [AudioObjectID]) throws {
+        guard newProcessIDs != processIDs else { return }
+        guard let tap, let tapDescription else { throw TapError.tapCreationFailed }
+        let previous = tapDescription.processes
+        tapDescription.processes = newProcessIDs
+        do {
+            try tap.setDescription(tapDescription)
+            processIDs = newProcessIDs
+        } catch {
+            tapDescription.processes = previous
+            throw error
+        }
     }
 
     /// 소리를 끊지 않고 탭을 뗀다. 원래 경로의 음소거를 먼저 풀고 우리 출력은 0 으로 램프한 뒤,
