@@ -1,171 +1,168 @@
 # Tapmix
 
-macOS 앱별 음량 조절기 . Core Audio **Process Tap** API 기반이라
-커널 익스텐션이나 가상 오디오 드라이버 없이 동작한다.
+**English** | [한국어](README.ko.md)
 
-- 요구사항: macOS 15+ (Swift 네이티브 `AudioHardwareSystem` API), Xcode 16+
-- 현재 상태: **마일스톤 4** — 출력 장치 선택, 시스템 볼륨, 앱별 볼륨/음소거/레벨미터
+A per-app volume mixer for macOS. Built on Core Audio's **Process Tap** API, so it works with no kernel extensions and no virtual audio drivers.
 
-## 실행
+- Requirements: macOS 15+ (Swift-native `AudioHardwareSystem` API)
+- Development: Xcode 16+
+
+## Features
+
+- **Output control (macOS Sound menu replacement)**: System volume slider and mute, output device switcher, one-click connect for paired but disconnected Bluetooth headphones/AirPods, AirPlay route picker, and shortcut to Sound Settings
+- **Per-app volume & boost**: Individual app volume (up to 100% / 150% / 200% boost), mute, real-time dB level meter, and automatic grouping of helper processes (such as Safari's `WebKit.GPU`) under their parent app
+- **All-apps master volume**: Scales every app's volume together while preserving relative ratios (independent of system output volume)
+- **Per-device profiles**: App volumes, mute states, master volume, and recent-adjustment order are stored separately per output device (UID) and switched automatically when the default output changes
+- **Recently adjusted sorting & quick reset**: Recently adjusted apps float to the top of the list; restore 100% via the row reset button, double-clicking the percentage label, right-click context menu, or "Reset All"
+- **System volume cap**: Hearing-protection limit (50%–90%) that immediately pulls system volume back down even when raised via hardware keys or Control Center
+- **Flexible presentation**: Menu bar popover by default, or detach into a floating window (always-on-top, optional Dock icon, open window at launch, launch at login)
+- **Low-overhead on-demand taps**: Apps left at 100% (unmuted) are not tapped at all, keeping macOS's "System Audio Recording" indicator off and letting audio hardware sleep normally
+
+## Installation
+
+1. Download the latest [Tapmix.dmg](https://github.com/Luca388/Tapmix/releases/latest/download/Tapmix.dmg) and drag `Tapmix.app` into `Applications`.
+2. Because the app is ad-hoc signed, Gatekeeper may block it on first launch. Open it via **Right-click › Open** in Finder, or remove the quarantine attribute in Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Tapmix.app
+   ```
+
+3. Once launched, a **mixer fader icon** appears in the menu bar.
+
+Permissions:
+- **System Audio Recording**: Requested lazily the **first time you adjust an app's volume or mute**, not at launch. Required for per-app volume control. (*System Settings › Privacy & Security › Screen & System Audio Recording*)
+- **Bluetooth** (optional): Used to list paired but disconnected headphones/AirPods and connect them in one click.
+- Because the app is ad-hoc signed, its code signature changes on updates or rebuilds, so macOS may re-prompt for System Audio Recording permission (signing with a Developer ID certificate avoids this).
+
+Automatic updates:
+- Powered by [Sparkle](https://sparkle-project.org). Checks automatically once a day, or manually via the gear menu › **Check for Updates…**.
+
+## Usage
+
+### Window & Settings
+
+- **Menu bar popover** (default): Click the mixer fader icon in the menu bar.
+- **Standalone window**: Click the window icon at the top right of the popover to detach into an independent window (floats above other windows by default).
+- **Gear menu**: Show Dock icon / Keep window on top / Open window at launch / Max app volume / System volume cap / Launch at login / Check for updates & automatic checks / Open permission settings.
+
+### Volume Ranges & Reset
+
+- **All Apps** (top of the app list): Master slider applied across all apps so their relative balance stays intact. When below 100% or muted, apps without individual overrides share a single master tap.
+- **Volume curve**: Sliders use a perceptual cubic curve (`position³` for 0–100%, so 50% ≈ −18 dB) rather than linear gain, and an even dB curve above 100% (200% = +6 dB).
+- **Max app volume**: `100%` / `150%` / `200%`. Above 100% (boost), the slider turns orange and the IOProc clips samples to `±1` to prevent overflow (pushing too high can cause distortion).
+- **System volume cap**: Hearing protection shown as an orange tick mark on the system volume slider. Raising volume above the cap (including via volume keys or Control Center) snaps it back to the limit.
+- **Reset**: For any non-default app or master row, click the reset button on the right, double-click the percentage label, or use the right-click context menu. Use **Reset All** in the Apps header to reset the current output device's master and all app volumes to 100% (other devices' profiles remain untouched).
+
+### Replacing the macOS Sound Menu
+
+- The upper section mirrors Control Center's Sound menu: system volume slider, output device list (accent-colored circle for the selected device), and a link to Sound Settings.
+- Paired but disconnected headphones/AirPods also appear (via `IOBluetooth` paired cache, no polling). Clicking one initiates a connection and switches the default output as soon as the device appears in HAL.
+- Battery indicators and AirPods submenus (ANC, etc.) are intentionally omitted.
+- The menu bar icon uses a mixer fader glyph (`slider.vertical.3`) to stay distinct from the system speaker icon.
+- The top AirPlay button uses macOS's system AirPlay picker (`AVRoutePickerView`), since public Core Audio APIs do not expose AirPlay receivers. Selecting a receiver creates an AirPlay HAL device and Tapmix rebuilds taps automatically.
+- Enable **Launch at login** in the gear menu and set *System Settings › Control Center › Sound* to **Don't Show in Menu Bar** to use Tapmix as your primary sound menu.
+
+## Development & Building
 
 ```bash
 open Tapmix.xcodeproj
 ```
 
-Xcode 에서 ⌘R. 메뉴바에 스피커 아이콘이 뜬다. 첫 실행 시 "시스템 오디오 녹음" 권한
-요청이 뜨는데, 허용해야 앱별 볼륨이 동작한다.
-(시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음)
+Press ⌘R in Xcode to run.
 
-보기 방식 :
-- 메뉴바 팝오버 (기본)
-- 팝오버 우상단 창 아이콘 → 독립 창으로 떼어냄. 기본으로 항상 위에 뜬다.
-- 톱니바퀴 메뉴: Dock 아이콘 표시 / 창 항상 위 / 시작 시 창 열기 / 앱 볼륨 최대치 /
-  시스템 볼륨 상한 / 로그인 시 실행
+CLI build:
 
-볼륨 범위:
-- **모든 앱** (앱 목록 맨 위): 마스터 슬라이더. 모든 앱 볼륨에 곱해져서 앱 사이 비율은 유지된다.
-  출력 장치 볼륨(위쪽 시스템 볼륨)과는 별개다. 100% 미만이면 재생 중인 모든 앱에 탭이 걸린다.
-- **앱 볼륨 최대치**: 100% / 150% / 200%. 100% 를 넘는 구간(부스트)은 슬라이더가 주황색이 되고,
-  IOProc 에서 샘플을 ±1 로 잘라 넘치지 않게 한다 (크게 올리면 소리가 찌그러질 수 있다).
-- **시스템 볼륨 상한**: 청력 보호용. 출력 장치 볼륨이 상한을 넘으면 (볼륨 키, 제어 센터 포함)
-  바로 상한으로 되돌린다. 슬라이더에 주황 눈금으로 표시된다.
+```bash
+xcodebuild -project Tapmix.xcodeproj -scheme Tapmix -configuration Debug build
+```
 
-macOS 사운드 메뉴 대신 쓰기:
-- 팝오버 위쪽이 제어 센터의 "사운드" 메뉴와 같은 모양이다: 볼륨 슬라이더, 출력 장치 목록
-  (선택된 장치는 파란 원), "사운드 설정…".
-- 페어링만 되어 있고 연결 안 된 헤드폰/AirPods 도 목록에 나온다 (IOBluetooth 페어링 목록, 폴링 없음).
-  누르면 연결한 뒤 HAL 에 장치가 나타나는 즉시 기본 출력으로 바꾼다.
-- 배터리 표시와 AirPods 하위 메뉴 (노이즈 캔슬링 등) 는 넣지 않았다.
-- 메뉴바 아이콘은 믹서 페이더 모양이라 시스템 사운드 아이콘과 구분된다.
-- 출력 장치 옆 AirPlay 버튼 → 시스템 AirPlay 메뉴 (`AVRoutePickerView`). AirPlay 수신기 목록은
-  공개 Core Audio API 로 얻을 수 없어서 시스템 뷰를 빌려 쓴다. 수신기를 고르면 HAL 에 AirPlay
-  장치가 생기고 기본 출력이 바뀌며, 탭은 리스너가 자동으로 다시 만든다.
-- 톱니바퀴 › 로그인 시 실행을 켜고, 시스템 설정 › 제어 센터 › 사운드 를
-  "메뉴 막대에서 보기 안 함" 으로 바꾸면 된다.
-
-디버깅: 앱이 `com.yu.Tapmix` 서브시스템으로 os_log 를 남긴다.
+Debugging: Tapmix logs via `os_log` under the `com.yu.Tapmix` subsystem:
 
 ```bash
 log stream --predicate 'subsystem == "com.yu.Tapmix"' --style compact
 ```
 
-권한 상태, 앱 목록, 탭 생성/실패, 탭 포맷, (DEBUG) 2초마다 재생 중인 앱의 레벨이 찍힌다.
-ad-hoc 서명이라 **재빌드할 때마다 TCC 권한을 다시 물어볼 수 있다** — 정상이다.
+This prints permission status, detected apps, tap creation/failures, tap formats, and (in `DEBUG` builds) playing app levels every 2 seconds.
 
-CLI 빌드:
+## Release & Distribution
 
-```bash
-xcodebuild -project Tapmix.xcodeproj -target Tapmix -configuration Debug build
-```
-
-## 배포 / 업데이트
-
-앱은 [Sparkle](https://sparkle-project.org) 로 스스로 업데이트한다. 하루 한 번 자동으로 확인하고,
-톱니바퀴 › 업데이트 확인… 으로 바로 확인할 수도 있다.
-
-- 피드: `https://github.com/Luca388/Tapmix/releases/latest/download/appcast.xml` (Info.plist `SUFeedURL`)
-- 다운로드 링크는 항상 [releases/latest/download/Tapmix.dmg](https://github.com/Luca388/Tapmix/releases/latest/download/Tapmix.dmg).
-  DMG 이름에 버전을 넣지 않는다.
-- 업데이트 파일은 EdDSA 로 서명한다. 공개 키는 Info.plist `SUPublicEDKey`, 개인 키는 릴리스하는 Mac 의
-  로그인 키체인에 있다. **개인 키를 잃으면 기존 사용자에게 업데이트를 보낼 수 없으니 백업해 둔다:**
+- Appcast feed: `https://github.com/Luca388/Tapmix/releases/latest/download/appcast.xml` (`SUFeedURL` in `Info.plist`)
+- Download URL: Always [releases/latest/download/Tapmix.dmg](https://github.com/Luca388/Tapmix/releases/latest/download/Tapmix.dmg) (no version number in the DMG filename).
+- Updates are EdDSA-signed. The public key lives in `Info.plist` (`SUPublicEDKey`) and the private key is stored in the release Mac's login keychain. **Back up the private key — losing it prevents shipping updates to existing users:**
 
   ```bash
   build/release/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys -x sparkle-private-key.txt
   ```
 
-새 버전 릴리스:
+Releasing a new version:
 
-1. Xcode 에서 `MARKETING_VERSION` (예: 0.4) 과 `CURRENT_PROJECT_VERSION` (빌드 번호, 매번 +1) 을 올린다.
-   Sparkle 은 빌드 번호로 새 버전인지 판단한다.
-2. 커밋하고 push.
-3. 릴리스 노트를 HTML 조각으로 써서 (업데이트 창에 그대로 보인다):
+1. Bump `MARKETING_VERSION` (e.g., `0.8`) and `CURRENT_PROJECT_VERSION` (build number, +1 each release) in Xcode. Sparkle compares build numbers to detect newer versions.
+2. Commit and push to `origin/main`.
+3. Write release notes as an HTML fragment (displayed directly in the Sparkle update dialog) and run:
 
    ```bash
    scripts/release.sh notes.html
    ```
 
-   Release 빌드 → `dist/Tapmix.dmg` → Sparkle 서명 → `dist/appcast.xml` → GitHub Release (`v<버전>`, Latest)
-   까지 한다. Latest 로 올라가는 순간 기존 사용자에게 업데이트가 뜬다.
+   This builds Release → packages `dist/Tapmix.dmg` → signs with Sparkle → generates `dist/appcast.xml` → publishes a GitHub Release (`v<version>`, marked Latest). Existing users receive the update prompt as soon as it becomes Latest.
 
-DMG 만 만들려면 `scripts/make-dmg.sh`. Developer ID 가 있으면 `SIGN_IDENTITY`, `NOTARY_PROFILE`
-환경변수로 서명·공증까지 한다 (스크립트 주석 참고).
+To build only the DMG, run `scripts/make-dmg.sh`. If you have a Developer ID certificate, pass `SIGN_IDENTITY` and `NOTARY_PROFILE` environment variables for signing and notarization (see comments at the top of the script).
 
-ad-hoc 서명이라 처음 설치할 때 Gatekeeper 가 막는다. Finder 에서 우클릭 › 열기, 또는
-`xattr -dr com.apple.quarantine /Applications/Tapmix.app`. 또 업데이트할 때마다 서명이 바뀌어서
-"시스템 오디오 녹음" 권한을 다시 물을 수 있다 — Developer ID 로 서명하면 사라진다.
+## Architecture & How It Works
 
-## 구조
-
-```
+```text
 Tapmix/
-  TapmixApp.swift          MenuBarExtra + Window 씬
-  AppPresentation.swift          창/Dock 표시 설정, activation policy 전환
-  AppUpdater.swift               Sparkle 업데이트 (확인/자동 확인)
+  TapmixApp.swift                MenuBarExtra + Window scenes
+  AppPresentation.swift          Window/Dock visibility, activation policy, launch at login
+  AppUpdater.swift               Sparkle auto-update wrapper (manual & automatic checks)
   Audio/
-    AudioProcessMonitor.swift    프로세스를 앱 단위로 그룹핑, 탭 생명주기, 볼륨/음소거, 설정 저장
-    ProcessTap.swift             탭(.muted) + aggregate device + IOProc: gain 곱해서 재생, 피크 측정
-    OutputDeviceController.swift 출력 장치 목록/선택, 시스템 볼륨('vmvc'), 음소거
-    AudioCapturePermission.swift TCC 오디오 캡처 권한 preflight/request (dlsym)
-    PropertyListener.swift       AudioObject 프로퍼티 변경 알림 래퍼
+    AudioProcessMonitor.swift    App grouping, tap lifecycle, volume/mute, per-device profiles
+    ProcessTap.swift             Seamless tap attach/detach + aggregate device + IOProc (gain/clip/peak)
+    OutputDeviceController.swift Output device list/selection, system volume ('vmvc'), mute, volume cap
+    BluetoothAudioMonitor.swift  Paired Bluetooth audio device lookup & one-click connect (IOBluetooth)
+    AudioCapturePermission.swift TCC audio capture permission preflight/request (dlsym)
+    PropertyListener.swift       Closure wrapper for Core Audio property change listeners
   UI/
-    MainPopoverView.swift        전체 팝오버/창 (출력 섹션 / 앱 목록 / 권한 배너 / 설정 메뉴)
-    MasterRowView.swift          "모든 앱" 마스터 볼륨/음소거
-    OutputSectionView.swift      장치 피커 + 시스템 볼륨 슬라이더
-    AppRowView.swift             앱 한 줄: 아이콘, 이름, 미터, 음소거, 슬라이더
-    LevelMeterView.swift         가로 레벨미터 (dB 스케일 표시)
-  Assets.xcassets                앱 아이콘 (scripts/make-icon.swift 로 생성)
+    MainPopoverView.swift        Main popover/window (output section, app list, permission banner, settings)
+    MasterRowView.swift          "All Apps" master volume/mute/reset row
+    OutputSectionView.swift      Output device list, system volume slider, shared controls (Mute/Percent/Reset)
+    AirPlayButton.swift          System AirPlay route picker (AVRoutePickerView)
+    AppRowView.swift             Single app row: icon, name, level meter/waveform, mute, slider, reset
+    LevelMeterView.swift         Horizontal level meter (dB scale -60...0 dB)
+  Assets.xcassets                App icon (generated by scripts/make-icon.swift)
 Config/
-  Info.plist                     LSUIElement, NSAudioCaptureUsageDescription
+  Info.plist                     LSUIElement, usage descriptions (audio capture/Bluetooth), Sparkle config
 scripts/
-  make-dmg.sh                    Release 빌드 → dist/Tapmix.dmg
-  release.sh                     DMG + Sparkle 서명 + appcast → GitHub Release
-  make-icon.swift                앱 아이콘 PNG 생성 (믹서 페이더)
+  make-dmg.sh                    Release build → dist/Tapmix.dmg
+  release.sh                     DMG + Sparkle signing + appcast → GitHub Release
+  make-icon.swift                Generates app icon PNGs (mixer faders)
 ```
 
-동작 원리:
+How it works:
 
-1. `AudioHardwareSystem.shared.processes` 로 Core Audio 에 등록된 프로세스를 얻고,
-   `responsibility_get_pid_responsible_for_pid` 로 헬퍼 프로세스(Safari 의 WebKit.GPU 등)를
-   부모 앱 pid 로 묶는다. Dock 에 뜨는 앱이거나 지금 소리를 내는 것만 보여준다.
-2. 앱마다 `CATapDescription(stereoMixdownOfProcesses:)` 를 `.muted` 로 만들어
-   원래 출력을 끊고, 탭을 입력으로 갖는 private aggregate device 에 IOProc 를 건다.
-3. IOProc(실시간 스레드)가 입력 × gain 을 출력에 쓴다 (`vDSP_vrampmul`, 버퍼 내 램프로
-   클릭음 방지). 볼륨/음소거는 `TapControl.gain` 하나로 처리. 피크는 `Atomic<Float>` 로
-   메인 스레드에 전달해 30Hz 로 미터를 그린다.
-4. 앱별 설정은 bundle ID 키로 UserDefaults 에 저장되어 재시작 후에도 유지된다. 앱 볼륨/음소거, 마스터,
-   최근 조절 순서는 **출력 장치(UID)마다 따로** 저장된다 (`deviceProfiles`). 기본 출력이 바뀌면 그 장치의
-   설정으로 전환하고, 처음 쓰는 장치는 전부 100% 에서 시작한다. 앱 목록 제목 옆에 지금 장치 이름이 보인다.
-   볼륨/음소거를 조절한 앱은 최근 조절한 순서대로 목록 맨 위에 쌓인다 (슬라이더는 손을 뗄 때 이동).
-5. 기본 출력 장치가 바뀌면 aggregate 가 옛 장치에 묶여 있으므로 새 장치 설정으로 모든 탭을 다시 만든다.
+1. **Process grouping**: Reads registered Core Audio processes via `AudioHardwareSystem.shared.processes` and resolves helper processes (e.g., Safari's `WebKit.GPU`) to their responsible parent PID via `responsibility_get_pid_responsible_for_pid`. Only regular Dock apps or processes actively producing audio are shown.
+2. **Seamless tap attach/detach**: Creates a `CATapDescription(stereoMixdownOfProcesses:)` and a private aggregate device taking the tap as input. The tap starts `.unmuted` so the original path stays audible until the IOProc begins running, then switches to `.muted` and fades in. On detach, the original path is unmuted first while the tap output ramps to 0 before teardown—eliminating dropouts. Process list changes are updated in-place via `updateProcessIDs(_:)` without recreating the aggregate device.
+3. **Real-time audio processing**: The IOProc (real-time thread) applies per-buffer linear gain ramping via `vDSP_vrampmul` to prevent clicks, and hard-clips boost (`> 1.0`) to `±1` via `vDSP_vclip`. Slider positions are mapped through a perceptual `VolumeCurve` (`position³` below 100%, `2^(position - 1)` above 100%), volume and mute share a single `TapControl.gain` atomic, and peak levels are passed via `Atomic<Float>` to the main thread for 30 Hz dB metering.
+4. **On-demand & shared master taps**: Only apps with a **non-unity volume (not 100%) or mute** receive an individual tap. When the master volume is below 100% or muted, all other registered apps are routed through a single shared `masterTap` so they are covered even before playback begins. Untapped playing apps display a `waveform` icon instead of a live meter. Customized apps keep their tap even when paused so audio does not burst at full volume upon resuming; values near 100% snap cleanly to `1.0` and delay tap cleanup by 0.8s to avoid thrashing while scrubbing.
+5. **Per-device profiles & output switching**: App volumes/mutes, master volume, and recent-adjustment order are stored per output device UID in `UserDefaults` (`deviceProfiles`). When the default output device changes, Tapmix loads the new device's profile and rebuilds all taps against the new aggregate output.
+6. **Permission guard**: Creating a `.muted` tap without audio capture TCC permission silences the app, so taps are only created when `AudioCapturePermission.status == .granted`.
 
-탭은 **볼륨을 100% 아래로 내렸거나 음소거한 앱에만** 건다. 원음 그대로인 앱에는 탭이 없어서
-macOS 의 "시스템 오디오 녹음" 표시가 뜨지 않고, 오디오 하드웨어도 잠들 수 있다. 그 대신 탭이 없는
-앱은 레벨미터 대신 재생 중 표시(waveform 아이콘)만 보인다. 볼륨을 바꾼 앱은 재생 중이 아니어도
-탭을 유지해서, 재생을 시작하는 순간 원래 볼륨으로 튀지 않게 한다. 권한 요청도 실행 시점이 아니라
-처음으로 볼륨을 바꿀 때 한다.
+### Real-Time Thread Rules
 
-권한: 오디오 캡처 TCC 권한이 없으면 `.muted` 탭이 앱을 그냥 무음으로 만들기 때문에,
-`AudioCapturePermission.status == .granted` 일 때만 탭을 만든다.
+Inside `ProcessTap`'s IOProc block, never allocate memory, acquire locks, send ObjC messages, log, or instantiate Swift classes. Do not capture `self`—only `TapControl`.
 
-## 알려진 한계 / 다음 단계
+## Known Limitations & Future Ideas
 
-- 탭 → 재생 경로 때문에 버퍼(256 프레임 ≈ 5ms) 만큼 지연이 추가된다.
-- Apple Music/Netflix 등 DRM 오디오는 탭이 무음으로 나올 수 있다.
-- 앱별 출력 장치 라우팅: aggregate 의 main sub device 를 앱마다 다르게 주면 된다.
-- 앱별 EQ: IOProc 안에 `vDSP_biquad` 를 끼우면 된다.
-- macOS 26+ 에서는 `CATapDescription.bundleIDs` + `processRestoreEnabled` 로
-  아직 안 켜진 앱도 미리 등록할 수 있다.
-- 부스트는 하드 클리핑이라 크게 올리면 찌그러진다. 룩어헤드 리미터를 넣으면 더 깨끗해진다.
-- 마스터가 100% 미만일 때 새로 재생을 시작한 앱은 탭이 걸리기 전 아주 잠깐 원래 볼륨으로 나온다.
+- Routing through a tap adds one buffer of latency (256 frames ≈ 5 ms).
+- DRM-protected audio (e.g., Apple Music, Netflix) may produce silence through a process tap.
+- Boost uses hard clipping, which distorts at high levels (a lookahead limiter would be cleaner).
+- When the master volume is below 100%, a freshly launched process that has not yet registered with Core Audio may briefly play at its original volume before joining the master tap.
+- Per-app output routing: Possible by setting each app's aggregate `mainSubDevice` individually.
+- Per-app EQ: Possible by inserting `vDSP_biquad` inside the IOProc.
+- On macOS 26+, `CATapDescription.bundleIDs` + `processRestoreEnabled` could allow pre-registering apps before they launch.
 
-## 실시간 스레드 규칙
-
-`ProcessTap` 의 IOProc 블록 안에서는 절대로: 메모리 할당, 락, ObjC 메시지, 로깅,
-Swift 클래스 인스턴스 생성을 하지 않는다. `self` 도 캡처하지 않는다 (`LevelStore` 만).
-
-## 라이선스
+## License
 
 Copyright (C) 2026 Luca388
 
-[GNU General Public License v3.0](LICENSE) 으로 배포된다. 이 코드를 수정하거나 포함한
-프로그램을 배포하려면 그 소스도 같은 GPL-3.0 으로 공개해야 한다.
+Distributed under the [GNU General Public License v3.0](LICENSE). If you distribute a modified version or a program incorporating this code, you must release its source under the same GPL-3.0 license.
