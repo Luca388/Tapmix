@@ -322,7 +322,7 @@ final class AudioProcessMonitor {
         do {
             processes = try system.processes
         } catch {
-            errorMessage = "프로세스 목록 조회 실패: \(error.localizedDescription)"
+            errorMessage = String(localized: "Failed to list audio processes: \(error.localizedDescription)")
             return
         }
 
@@ -497,7 +497,7 @@ final class AudioProcessMonitor {
                     } catch {
                         existing.release()
                         masterTap = nil
-                        failure = failure ?? "모든 앱: \(error.localizedDescription)"
+                        failure = failure ?? String(localized: "All Apps: \(error.localizedDescription)")
                         log.error("master tap FAILED: \(error.localizedDescription, privacy: .public)")
                     }
                 }
@@ -508,7 +508,7 @@ final class AudioProcessMonitor {
                 log.notice("master tap OK procs=\(masterProcessIDs, privacy: .public)")
             } catch {
                 masterTap = nil
-                failure = failure ?? "모든 앱: \(error.localizedDescription)"
+                failure = failure ?? String(localized: "All Apps: \(error.localizedDescription)")
                 log.error("master tap FAILED: \(error.localizedDescription, privacy: .public)")
             }
         }

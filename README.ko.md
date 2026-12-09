@@ -7,6 +7,14 @@ macOS 앱별 음량 조절기. Core Audio **Process Tap** API 기반이라 커�
 - 요구사항: macOS 15+ (Swift 네이티브 `AudioHardwareSystem` API)
 - 개발 환경: Xcode 16+
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-ko-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-ko-light.png">
+    <img src="docs/screenshot-ko-dark.png" alt="Tapmix 팝오버 스크린샷" width="380">
+  </picture>
+</p>
+
 ## 주요 기능
 
 - **출력 제어 (macOS 사운드 메뉴 대체)**: 시스템 볼륨 슬라이더·음소거, 출력 장치 전환, 페어링된 미연결 블루투스 헤드폰/AirPods 바로 연결, AirPlay 수신기 선택, 사운드 설정 바로가기

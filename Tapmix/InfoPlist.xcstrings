@@ -1,0 +1,40 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSAudioCaptureUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reads each app's audio output to display levels and adjust per-app volume."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱별 음량 표시와 조절을 위해 각 앱의 오디오 출력을 읽습니다."
+          }
+        }
+      }
+    },
+    "NSBluetoothAlwaysUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uses Bluetooth to list paired headphones and AirPods and connect them in one click."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링된 헤드폰과 AirPods 를 목록에서 바로 연결하기 위해 블루투스를 사용합니다."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

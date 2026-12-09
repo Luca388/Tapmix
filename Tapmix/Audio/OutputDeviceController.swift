@@ -1,6 +1,7 @@
 import AudioToolbox
 import CoreAudio
 import Observation
+import os
 
 /// 상단 "출력" 섹션: 출력 장치 목록/선택, 시스템 볼륨, 시스템 음소거.
 @MainActor
@@ -53,6 +54,22 @@ final class OutputDeviceController {
     // 'vmvc' — 채널별 볼륨만 있는 장치도 HAL 이 하나의 메인 볼륨처럼 보여준다
     private let volumeSelector = kAudioHardwareServiceDeviceProperty_VirtualMainVolume
 
+    /// 드래그 중에는 HAL 에코(지연된 리스너 콜백·블루투스 16단계 양자화)가 슬라이더를 되튀기지 않게 무시한다
+    @ObservationIgnored private var isDraggingVolume = false
+    @ObservationIgnored private var ignoreVolumeEchoUntil: ContinuousClock.Instant?
+    @ObservationIgnored private var settleTask: Task<Void, Never>?
+
+    /// HAL 볼륨 쓰기를 메인 스레드 밖에서 직렬·병합(coalesce) 처리한다
+    @ObservationIgnored private let volumeWriteQueue = DispatchQueue(label: "com.yu.Tapmix.volumeWrite", qos: .userInteractive)
+    @ObservationIgnored private let pendingVolumeWrite = OSAllocatedUnfairLock<PendingVolumeWrite>(initialState: .init())
+
+    private struct PendingVolumeWrite {
+        var deviceID: AudioObjectID = 0
+        var value: Float = 0
+        var hasPending = false
+        var isScheduled = false
+    }
+
     init() {
         let savedLimit = UserDefaults.standard.float(forKey: "systemVolumeLimit")
         volumeLimit = savedLimit > 0 ? savedLimit : nil
@@ -83,7 +100,7 @@ final class OutputDeviceController {
             return Device(
                 id: device.id,
                 uid: (try? device.uid) ?? "",
-                name: (try? device.name) ?? "알 수 없는 장치",
+                name: (try? device.name) ?? String(localized: "Unknown Device"),
                 transportType: Self.read(UInt32.self, device.id, PropertyAddress(kAudioDevicePropertyTransportType)) ?? 0
             )
         }
@@ -94,7 +111,14 @@ final class OutputDeviceController {
                 try? system.setDefaultOutputDevice(AudioHardwareDevice(id: fallback.id))
             }
         }
+        let previousID = selectedID
         selectedID = try? system.defaultOutputDevice?.id
+        if selectedID != previousID {
+            isDraggingVolume = false
+            ignoreVolumeEchoUntil = nil
+            settleTask?.cancel()
+            pendingVolumeWrite.withLock { $0.hasPending = false }
+        }
 
         if let pending = pendingBluetooth,
            let match = devices.first(where: { pending.device.matches(halUID: $0.uid, halName: $0.name) }) {
@@ -104,7 +128,7 @@ final class OutputDeviceController {
         }
 
         watchSelectedDevice()
-        refreshVolume()
+        refreshVolume(force: true)
     }
 
     /// 블루투스 기기가 연결되어 HAL 장치로 나타나면 기본 출력으로 바꾼다
@@ -140,7 +164,11 @@ final class OutputDeviceController {
 
     // MARK: - Volume / mute
 
-    func refreshVolume() {
+    func refreshVolume(force: Bool = false) {
+        if !force {
+            if isDraggingVolume { return }
+            if let deadline = ignoreVolumeEchoUntil, ContinuousClock.now < deadline { return }
+        }
         guard let id = selectedID else {
             hasVolumeControl = false
             hasMuteControl = false
@@ -151,7 +179,7 @@ final class OutputDeviceController {
         volume = hasVolumeControl ? (Self.read(Float.self, id, volumeAddress) ?? 0) : 0
         if hasVolumeControl, let limit = volumeLimit, volume > limit + 0.001 {
             // 다른 곳에서 상한 위로 올렸다 — 되돌린다. 쓰기가 리스너를 다시 부르지만 그땐 상한 이하라 멈춘다.
-            Self.write(limit, id, volumeAddress)
+            enqueueVolumeWrite(limit, deviceID: id)
             volume = limit
         }
 
@@ -164,17 +192,66 @@ final class OutputDeviceController {
         }
     }
 
+    func setVolumeDragging(_ dragging: Bool) {
+        isDraggingVolume = dragging
+        settleTask?.cancel()
+        if dragging {
+            ignoreVolumeEchoUntil = nil
+        } else {
+            // 손을 뗀 직후 마지막 비동기 쓰기의 에코가 지나간 뒤 실제 하드웨어 값과 한 번 맞춘다
+            ignoreVolumeEchoUntil = ContinuousClock.now + .milliseconds(150)
+            settleTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+                self?.ignoreVolumeEchoUntil = nil
+                self?.refreshVolume(force: true)
+            }
+        }
+    }
+
     func setVolume(_ value: Float) {
         guard let id = selectedID, hasVolumeControl else { return }
         let clamped = min(max(value, 0), volumeLimit ?? 1)
-        Self.write(clamped, id, PropertyAddress(volumeSelector, scope: kAudioObjectPropertyScopeOutput))
         volume = clamped
+        if !isDraggingVolume {
+            ignoreVolumeEchoUntil = ContinuousClock.now + .milliseconds(120)
+        }
+        enqueueVolumeWrite(clamped, deviceID: id)
+    }
+
+    private func enqueueVolumeWrite(_ value: Float, deviceID: AudioObjectID) {
+        let shouldSchedule = pendingVolumeWrite.withLock { state -> Bool in
+            state.deviceID = deviceID
+            state.value = value
+            state.hasPending = true
+            if state.isScheduled { return false }
+            state.isScheduled = true
+            return true
+        }
+        guard shouldSchedule else { return }
+
+        let selector = volumeSelector
+        let lock = pendingVolumeWrite
+        volumeWriteQueue.async {
+            while true {
+                let job: (AudioObjectID, Float)? = lock.withLock { state in
+                    guard state.hasPending else {
+                        state.isScheduled = false
+                        return nil
+                    }
+                    state.hasPending = false
+                    return (state.deviceID, state.value)
+                }
+                guard let (targetID, targetValue) = job else { break }
+                Self.write(targetValue, targetID, PropertyAddress(selector, scope: kAudioObjectPropertyScopeOutput))
+            }
+        }
     }
 
     func setVolumeLimit(_ limit: Float?) {
         volumeLimit = limit
         UserDefaults.standard.set(limit ?? 0, forKey: "systemVolumeLimit")
-        refreshVolume()
+        refreshVolume(force: true)
     }
 
     func toggleMute() {
@@ -195,7 +272,7 @@ final class OutputDeviceController {
 
     // MARK: - HAL property helpers
 
-    private static func read<T>(_: T.Type, _ id: AudioObjectID, _ address: AudioObjectPropertyAddress) -> T? {
+    nonisolated private static func read<T>(_: T.Type, _ id: AudioObjectID, _ address: AudioObjectPropertyAddress) -> T? {
         var address = address
         var size = UInt32(MemoryLayout<T>.size)
         let pointer = UnsafeMutablePointer<T>.allocate(capacity: 1)
@@ -204,7 +281,7 @@ final class OutputDeviceController {
         return err == noErr ? pointer.pointee : nil
     }
 
-    private static func write<T>(_ value: T, _ id: AudioObjectID, _ address: AudioObjectPropertyAddress) {
+    nonisolated private static func write<T>(_ value: T, _ id: AudioObjectID, _ address: AudioObjectPropertyAddress) {
         var address = address
         var value = value
         AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(MemoryLayout<T>.size), &value)

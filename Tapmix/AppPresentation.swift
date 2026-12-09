@@ -41,7 +41,7 @@ final class AppPresentation {
             }
             launchAtLoginError = nil
         } catch {
-            launchAtLoginError = "로그인 항목 설정 실패: \(error.localizedDescription)"
+            launchAtLoginError = String(localized: "Failed to update Launch at Login: \(error.localizedDescription)")
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }

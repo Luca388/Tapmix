@@ -14,7 +14,7 @@ struct MasterRowView: View {
                 .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 7))
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("모든 앱")
+                Text("All Apps")
                     .fontWeight(.medium)
 
                 HStack(spacing: 8) {
@@ -27,7 +27,7 @@ struct MasterRowView: View {
                     )
                     PercentLabel(value: monitor.masterVolume)
                         .onTapGesture(count: 2) { monitor.resetMaster() }
-                        .help("더블클릭하면 기본값(100%)으로 초기화")
+                        .help("Double-click to reset to default (100%)")
                     ResetButton(isVisible: monitor.isMasterActive) {
                         monitor.resetMaster()
                     }
@@ -37,13 +37,13 @@ struct MasterRowView: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .opacity(monitor.isMasterMuted ? 0.6 : 1)
-        .help("모든 앱의 볼륨을 같은 비율로 조절합니다")
+        .help("Scale all app volumes together while keeping their relative ratios")
         .contentShape(Rectangle())
         .contextMenu {
-            Button("마스터 볼륨 기본값으로 초기화") { monitor.resetMaster() }
+            Button("Reset Master Volume to Default") { monitor.resetMaster() }
                 .disabled(!monitor.isMasterActive)
             Divider()
-            Button("이 장치의 모든 볼륨 초기화") { monitor.resetAllVolumes() }
+            Button("Reset All Volumes for This Device") { monitor.resetAllVolumes() }
                 .disabled(!monitor.hasAnyCustomVolume)
         }
     }

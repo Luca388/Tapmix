@@ -7,6 +7,14 @@ A per-app volume mixer for macOS. Built on Core Audio's **Process Tap** API, so 
 - Requirements: macOS 15+ (Swift-native `AudioHardwareSystem` API)
 - Development: Xcode 16+
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">
+    <img src="docs/screenshot-dark.png" alt="Tapmix popover screenshot" width="380">
+  </picture>
+</p>
+
 ## Features
 
 - **Output control (macOS Sound menu replacement)**: System volume slider and mute, output device switcher, one-click connect for paired but disconnected Bluetooth headphones/AirPods, AirPlay route picker, and shortcut to Sound Settings

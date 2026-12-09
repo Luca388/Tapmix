@@ -28,7 +28,7 @@ struct MainPopoverView: View {
             permissionBanner
 
             if monitor.apps.isEmpty {
-                Text("소리를 내는 앱이 여기 표시됩니다.\n음악이나 영상을 재생해 보세요.")
+                Text("Apps playing audio appear here.\nPlay some music or video to get started.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -72,7 +72,7 @@ struct MainPopoverView: View {
         .frame(width: 340)
     }
 
-    private func sectionHeader(_ title: String) -> some View {
+    private func sectionHeader(_ title: LocalizedStringKey) -> some View {
         Text(title)
             .font(.caption)
             .fontWeight(.semibold)
@@ -86,7 +86,7 @@ struct MainPopoverView: View {
     /// "앱 · AirPods Pro" — 아래 볼륨들이 어느 출력 장치의 설정인지 보여준다 (장치마다 따로 저장됨)
     private var appsHeader: some View {
         HStack(spacing: 6) {
-            sectionHeader("앱")
+            sectionHeader("Apps")
             if let name = monitor.deviceName {
                 Text(name)
                     .font(.caption)
@@ -95,18 +95,18 @@ struct MainPopoverView: View {
                     .padding(.top, 10)
                     .padding(.bottom, 4)
                     .padding(.leading, -12)
-                    .help("앱 볼륨은 출력 장치마다 따로 기억됩니다")
+                    .help("App volumes are remembered separately per output device")
             }
             Spacer(minLength: 8)
             if monitor.hasAnyCustomVolume {
-                Button("모두 초기화") { monitor.resetAllVolumes() }
+                Button("Reset All") { monitor.resetAllVolumes() }
                     .buttonStyle(.plain)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.top, 10)
                     .padding(.bottom, 4)
                     .padding(.trailing, 12)
-                    .help("이 출력 장치의 마스터와 모든 앱 볼륨을 100% 로 되돌립니다")
+                    .help("Reset master and all app volumes for this output device to 100%")
             }
         }
     }
@@ -121,8 +121,8 @@ struct MainPopoverView: View {
             if monitor.isMasterActive || monitor.apps.contains(where: \.hasCustomVolume) {
                 banner(
                     icon: "hourglass",
-                    text: "앱별 볼륨을 적용하려면 시스템 오디오 녹음 권한이 필요합니다. 프롬프트에서 허용해 주세요.",
-                    buttonTitle: "다시 요청"
+                    text: "System Audio Recording permission is required to adjust per-app volume. Please allow it in the prompt.",
+                    buttonTitle: "Request Again"
                 ) {
                     monitor.permission.refresh()
                     monitor.requestPermission()
@@ -131,15 +131,15 @@ struct MainPopoverView: View {
         case .denied:
             banner(
                 icon: "exclamationmark.triangle.fill",
-                text: "앱별 볼륨 조절에는 시스템 오디오 녹음 권한이 필요합니다.",
-                buttonTitle: "설정 열기"
+                text: "System Audio Recording permission is required for per-app volume control.",
+                buttonTitle: "Open Settings"
             ) {
                 AudioCapturePermission.openSystemSettings()
             }
         }
     }
 
-    private func banner(icon: String, text: String, buttonTitle: String, action: @escaping () -> Void) -> some View {
+    private func banner(icon: String, text: LocalizedStringKey, buttonTitle: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: icon)
                 .foregroundStyle(.orange)
@@ -166,56 +166,61 @@ struct MainPopoverView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
-        .help("창으로 열기")
+        .help("Open in Window")
     }
 
     private var footer: some View {
         HStack {
             Menu {
-                Toggle("Dock 에 아이콘 표시", isOn: Binding(
+                Toggle("Show Icon in Dock", isOn: Binding(
                     get: { presentation.showInDock },
                     set: { presentation.showInDock = $0 }
                 ))
-                Toggle("창을 항상 위에", isOn: Binding(
+                Toggle("Keep Window on Top", isOn: Binding(
                     get: { presentation.keepWindowOnTop },
                     set: { presentation.keepWindowOnTop = $0 }
                 ))
-                Toggle("시작할 때 창 열기", isOn: Binding(
+                Toggle("Open Window at Launch", isOn: Binding(
                     get: { presentation.openWindowAtLaunch },
                     set: { presentation.openWindowAtLaunch = $0 }
                 ))
                 Divider()
-                Picker("앱 볼륨 최대치", selection: Binding(
+                Picker("Max App Volume", selection: Binding(
                     get: { monitor.maxAppVolume },
                     set: { monitor.setMaxAppVolume($0) }
                 )) {
                     ForEach(AudioProcessMonitor.maxAppVolumeChoices, id: \.self) { value in
-                        Text(value > 1 ? "\(Int(value * 100))% (부스트)" : "\(Int(value * 100))%").tag(value)
+                        let percent = Int(value * 100)
+                        if value > 1 {
+                            Text("\(percent)% (Boost)").tag(value)
+                        } else {
+                            Text("\(percent)%").tag(value)
+                        }
                     }
                 }
-                Picker("시스템 볼륨 상한", selection: Binding(
+                Picker("System Volume Limit", selection: Binding(
                     get: { output.volumeLimit },
                     set: { output.setVolumeLimit($0) }
                 )) {
-                    Text("제한 없음").tag(Float?.none)
+                    Text("No Limit").tag(Float?.none)
                     ForEach(OutputDeviceController.volumeLimitChoices, id: \.self) { value in
                         Text("\(Int(value * 100))%").tag(Float?.some(value))
                     }
                 }
                 Divider()
-                Toggle("로그인 시 실행", isOn: Binding(
+                Toggle("Launch at Login", isOn: Binding(
                     get: { presentation.launchAtLogin },
                     set: { presentation.setLaunchAtLogin($0) }
                 ))
                 Divider()
-                Button("업데이트 확인…") { updater.checkForUpdates() }
+                Button("Check for Updates…") { updater.checkForUpdates() }
                     .disabled(!updater.canCheckForUpdates)
-                Toggle("자동으로 업데이트 확인", isOn: Binding(
+                Toggle("Automatically Check for Updates", isOn: Binding(
                     get: { updater.automaticallyChecksForUpdates },
                     set: { updater.automaticallyChecksForUpdates = $0 }
                 ))
                 Divider()
-                Button("권한 설정 열기") { AudioCapturePermission.openSystemSettings() }
+                Button("Open Permission Settings") { AudioCapturePermission.openSystemSettings() }
             } label: {
                 Image(systemName: "gearshape")
             }
@@ -227,7 +232,7 @@ struct MainPopoverView: View {
             Spacer()
 
             if mode == .window {
-                Button("메뉴바로 접기") {
+                Button("Dock to Menu Bar") {
                     dismiss()
                 }
                 .buttonStyle(.plain)
@@ -236,7 +241,7 @@ struct MainPopoverView: View {
                 .padding(.trailing, 10)
             }
 
-            Button("종료") { NSApplication.shared.terminate(nil) }
+            Button("Quit") { NSApplication.shared.terminate(nil) }
                 .buttonStyle(.plain)
                 .font(.caption)
                 .foregroundStyle(.secondary)

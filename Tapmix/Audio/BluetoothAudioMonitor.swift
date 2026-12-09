@@ -87,18 +87,18 @@ final class BluetoothAudioMonitor {
         connectingAddress = device.address
         connectionTarget.onComplete = { [weak self] status in
             guard let self, status != kIOReturnSuccess else { return }
-            self.finishConnecting(error: "\(device.name) 에 연결하지 못했습니다.")
+            self.finishConnecting(error: String(localized: "Failed to connect to \(device.name)."))
         }
         // 비동기 버전: 즉시 반환하고 connectionComplete(_:status:) 로 결과가 온다
         if bluetoothDevice.openConnection(connectionTarget) != kIOReturnSuccess {
-            finishConnecting(error: "\(device.name) 에 연결하지 못했습니다.")
+            finishConnecting(error: String(localized: "Failed to connect to \(device.name)."))
             return
         }
 
         let timeout = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.connectingAddress == device.address else { return }
-                self.finishConnecting(error: "\(device.name) 연결 시간이 초과되었습니다.")
+                self.finishConnecting(error: String(localized: "Connection to \(device.name) timed out."))
                 onTimeout()
             }
         }

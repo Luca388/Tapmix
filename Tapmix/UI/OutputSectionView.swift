@@ -11,7 +11,7 @@ struct OutputSectionView<Accessory: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text("사운드")
+                Text("Sound")
                     .font(.headline)
                 Spacer()
                 AirPlayButton()
@@ -31,7 +31,7 @@ struct OutputSectionView<Accessory: View>: View {
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
-            Text("출력")
+            Text("Output")
                 .font(.subheadline)
                 .fontWeight(.semibold)
                 .foregroundStyle(.secondary)
@@ -76,7 +76,7 @@ struct OutputSectionView<Accessory: View>: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
 
-            MenuRowButton(title: "사운드 설정…") {
+            MenuRowButton(title: "Sound Settings…") {
                 AppPresentation.openSoundSettings()
             }
             .padding(.horizontal, 6)
@@ -98,13 +98,14 @@ struct OutputSectionView<Accessory: View>: View {
             .buttonStyle(.plain)
             .foregroundStyle(output.isMuted ? .red : .secondary)
             .disabled(!output.hasMuteControl)
-            .help(output.isMuted ? "음소거 해제" : "음소거")
+            .help(output.isMuted ? LocalizedStringKey("Unmute") : LocalizedStringKey("Mute"))
 
             SystemVolumeSlider(
                 value: Binding(get: { output.volume }, set: { output.setVolume($0) }),
-                limit: output.volumeLimit
+                limit: output.volumeLimit,
+                onEditingChanged: { output.setVolumeDragging($0) }
             )
-            .help(output.volumeLimit.map { "상한 \(Int($0 * 100))%" } ?? "")
+            .help(output.volumeLimit.map { String(localized: "Limit \(Int($0 * 100))%") } ?? "")
             .disabled(!output.hasVolumeControl)
             .opacity(output.hasVolumeControl ? 1 : 0.4)
 
@@ -178,7 +179,7 @@ struct OutputDeviceRow: View {
 
 /// "사운드 설정…" 처럼 메뉴 항목 모양의 버튼
 struct MenuRowButton: View {
-    let title: String
+    let title: LocalizedStringKey
     let action: () -> Void
 
     @State private var isHovering = false
@@ -205,7 +206,9 @@ struct SystemVolumeSlider: View {
     @Binding var value: Float
     /// 상한이 있으면 그 위치에 눈금을 그린다
     var limit: Float? = nil
+    var onEditingChanged: (Bool) -> Void = { _ in }
 
+    @State private var isDragging = false
     private let height: CGFloat = 22
 
     var body: some View {
@@ -235,10 +238,26 @@ struct SystemVolumeSlider: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { drag in
+                        if !isDragging {
+                            isDragging = true
+                            onEditingChanged(true)
+                        }
                         let fraction = (drag.location.x - height / 2) / travel
                         value = Float(min(max(fraction, 0), 1))
                     }
+                    .onEnded { _ in
+                        if isDragging {
+                            isDragging = false
+                            onEditingChanged(false)
+                        }
+                    }
             )
+            .onDisappear {
+                if isDragging {
+                    isDragging = false
+                    onEditingChanged(false)
+                }
+            }
         }
         .frame(height: height)
     }
@@ -258,7 +277,7 @@ struct MuteButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
-        .help(isMuted ? "음소거 해제" : "음소거")
+        .help(isMuted ? LocalizedStringKey("Unmute") : LocalizedStringKey("Mute"))
     }
 }
 
@@ -291,6 +310,6 @@ struct ResetButton: View {
         .buttonStyle(.plain)
         .opacity(isVisible ? 1 : 0)
         .disabled(!isVisible)
-        .help("기본값(100%)으로 초기화")
+        .help("Reset to default (100%)")
     }
 }

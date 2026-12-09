@@ -35,7 +35,7 @@ struct AppRowView: View {
                         .tint(app.volume > 1 ? .orange : nil)
                     PercentLabel(value: app.volume)
                         .onTapGesture(count: 2) { monitor.resetVolume(for: app.id) }
-                        .help("더블클릭하면 기본값(100%)으로 초기화")
+                        .help("Double-click to reset to default (100%)")
                     ResetButton(isVisible: app.hasCustomVolume) {
                         monitor.resetVolume(for: app.id)
                     }
@@ -47,7 +47,7 @@ struct AppRowView: View {
         .opacity(app.isMuted ? 0.6 : 1)
         .contentShape(Rectangle())
         .contextMenu {
-            Button("볼륨 기본값으로 초기화") { monitor.resetVolume(for: app.id) }
+            Button("Reset Volume to Default") { monitor.resetVolume(for: app.id) }
                 .disabled(!app.hasCustomVolume)
         }
     }
@@ -61,7 +61,7 @@ struct AppRowView: View {
             Image(systemName: "waveform")
                 .font(.caption)
                 .foregroundStyle(.green)
-                .help("재생 중")
+                .help("Playing")
         }
     }
 

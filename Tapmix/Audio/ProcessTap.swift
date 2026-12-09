@@ -258,9 +258,9 @@ final class ProcessTap {
 
         var errorDescription: String? {
             switch self {
-            case .tapCreationFailed: "프로세스 탭을 만들지 못했습니다."
-            case .noOutputDevice: "기본 출력 장치를 찾을 수 없습니다."
-            case .aggregateCreationFailed: "Aggregate device 를 만들지 못했습니다."
+            case .tapCreationFailed: String(localized: "Failed to create process tap.")
+            case .noOutputDevice: String(localized: "Could not find the default output device.")
+            case .aggregateCreationFailed: String(localized: "Failed to create aggregate device.")
             }
         }
     }
