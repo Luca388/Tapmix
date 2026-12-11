@@ -32,8 +32,7 @@ struct TapmixApp: App {
         MenuBarExtra {
             MainPopoverView(monitor: monitor, output: output, bluetooth: bluetooth, presentation: presentation, updater: updater, mode: .popover)
         } label: {
-            // 믹서 페이더 모양 — 스피커 모양인 시스템 사운드 아이콘과 구분된다
-            Image(systemName: "slider.vertical.3")
+            Image(systemName: presentation.menuBarIcon.symbolName(output: output, monitor: monitor, bluetooth: bluetooth))
         }
         .menuBarExtraStyle(.window)
 

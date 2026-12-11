@@ -3,11 +3,91 @@ import Observation
 import ServiceManagement
 import SwiftUI
 
+/// 메뉴바에 표시할 아이콘 스타일. macOS 기본 사운드 메뉴를 완전히 대체할 때 취향대로 고를 수 있다.
+enum MenuBarIconStyle: String, CaseIterable, Identifiable {
+    case mixer
+    case systemSound
+    case outputDevice
+    case speaker
+    case waveform
+    case horizontalSliders
+
+    var id: String { rawValue }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .mixer: "Mixer Faders"
+        case .systemSound: "Sound (Dynamic Volume)"
+        case .outputDevice: "Current Output Device"
+        case .speaker: "Speaker"
+        case .waveform: "Waveform"
+        case .horizontalSliders: "Horizontal Sliders"
+        }
+    }
+
+    var previewSymbolName: String {
+        switch self {
+        case .mixer: "slider.vertical.3"
+        case .systemSound: "speaker.wave.3.fill"
+        case .outputDevice: "airpodspro"
+        case .speaker: "speaker.wave.2.fill"
+        case .waveform: "waveform"
+        case .horizontalSliders: "slider.horizontal.3"
+        }
+    }
+
+    @MainActor
+    func symbolName(
+        output: OutputDeviceController,
+        monitor: AudioProcessMonitor,
+        bluetooth: BluetoothAudioMonitor
+    ) -> String {
+        switch self {
+        case .mixer:
+            return "slider.vertical.3"
+        case .systemSound:
+            if output.isMuted || (output.hasVolumeControl && output.volume <= 0.001) {
+                return "speaker.slash.fill"
+            }
+            if !output.hasVolumeControl {
+                return "speaker.wave.2.fill"
+            }
+            switch output.volume {
+            case ..<0.33: return "speaker.wave.1.fill"
+            case ..<0.66: return "speaker.wave.2.fill"
+            default: return "speaker.wave.3.fill"
+            }
+        case .outputDevice:
+            if monitor.isGlobalMultiOutputActive {
+                return "hifispeaker.2.fill"
+            }
+            if let device = output.selectedDevice {
+                if let bt = bluetooth.device(forHALUID: device.uid, name: device.name) {
+                    return bt.symbolName
+                }
+                return device.symbolName
+            }
+            return "speaker.wave.2.fill"
+        case .speaker:
+            return "speaker.wave.2.fill"
+        case .waveform:
+            return "waveform"
+        case .horizontalSliders:
+            return "slider.horizontal.3"
+        }
+    }
+}
+
 /// 앱이 어떻게 보이는지 (메뉴바만 / 창 / Dock 아이콘) 를 관리한다.
 @MainActor
 @Observable
 final class AppPresentation {
     static let windowID = "main"
+
+    /// 메뉴바 아이콘 스타일
+    var menuBarIcon: MenuBarIconStyle {
+        didSet { UserDefaults.standard.set(menuBarIcon.rawValue, forKey: "menuBarIcon") }
+    }
 
     /// Dock 에 항상 아이콘 표시 (꺼져 있어도 창이 열려 있는 동안엔 표시된다)
     var showInDock: Bool {
@@ -52,6 +132,7 @@ final class AppPresentation {
 
     init() {
         let defaults = UserDefaults.standard
+        menuBarIcon = defaults.string(forKey: "menuBarIcon").flatMap(MenuBarIconStyle.init(rawValue:)) ?? .mixer
         showInDock = defaults.bool(forKey: "showInDock")
         keepWindowOnTop = defaults.object(forKey: "keepWindowOnTop") as? Bool ?? true
         openWindowAtLaunch = defaults.bool(forKey: "openWindowAtLaunch")

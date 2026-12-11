@@ -151,6 +151,16 @@
         }
       }
     },
+    "Current Output Device" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 출력 장치"
+          }
+        }
+      }
+    },
     "Custom output: %@" : {
       "localizations" : {
         "ko" : {
@@ -321,6 +331,16 @@
         }
       }
     },
+    "Horizontal Sliders" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가로 슬라이더"
+          }
+        }
+      }
+    },
     "Keep Window on Top" : {
       "localizations" : {
         "ko" : {
@@ -357,6 +377,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "앱 볼륨 최대치"
+          }
+        }
+      }
+    },
+    "Menu Bar Icon" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴바 아이콘"
+          }
+        }
+      }
+    },
+    "Mixer Faders" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "믹서 페이더"
           }
         }
       }
@@ -771,12 +811,32 @@
         }
       }
     },
+    "Sound (Dynamic Volume)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사운드 (볼륨 연동)"
+          }
+        }
+      }
+    },
     "Sound Settings…" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "사운드 설정…"
+          }
+        }
+      }
+    },
+    "Speaker" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스피커"
           }
         }
       }
@@ -857,6 +917,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "음소거 해제"
+          }
+        }
+      }
+    },
+    "Waveform" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오디오 파형"
           }
         }
       }

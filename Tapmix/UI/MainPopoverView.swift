@@ -222,6 +222,15 @@ struct MainPopoverView: View {
     private var footer: some View {
         HStack {
             Menu {
+                Picker("Menu Bar Icon", selection: Binding(
+                    get: { presentation.menuBarIcon },
+                    set: { presentation.menuBarIcon = $0 }
+                )) {
+                    ForEach(MenuBarIconStyle.allCases) { style in
+                        Label(style.title, systemImage: style.previewSymbolName).tag(style)
+                    }
+                }
+                Divider()
                 Toggle("Show Icon in Dock", isOn: Binding(
                     get: { presentation.showInDock },
                     set: { presentation.showInDock = $0 }
