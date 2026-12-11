@@ -12,10 +12,11 @@ struct MainPopoverView: View {
 
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
+    @State private var expandedOutputAppID: pid_t?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            OutputSectionView(output: output, bluetooth: bluetooth) {
+            OutputSectionView(output: output, monitor: monitor, bluetooth: bluetooth) {
                 if mode == .popover {
                     detachButton
                 }
@@ -35,17 +36,27 @@ struct MainPopoverView: View {
                     .frame(maxWidth: .infinity, minHeight: 90)
             } else {
                 // MenuBarExtra 팝오버는 뷰의 "이상적 크기"로 창을 잡는데 ScrollView 의 이상적 높이는 0 이라
-                // 목록이 접혀버린다. 행 높이가 고정이므로 개수로 높이를 직접 계산해 준다.
+                // 목록이 접혀버린다. 행 높이와 열린 출력 서랍 높이를 직접 계산해 준다.
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(monitor.apps) { app in
-                            AppRowView(app: app, monitor: monitor)
+                            AppRowView(
+                                app: app,
+                                monitor: monitor,
+                                output: output,
+                                isOutputExpanded: expandedOutputAppID == app.id
+                            ) {
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    expandedOutputAppID = expandedOutputAppID == app.id ? nil : app.id
+                                }
+                            }
                         }
                     }
                     .padding(.bottom, 6)
                 }
-                .frame(height: min(CGFloat(monitor.apps.count) * AppRowView.height + 6, 440))
+                .frame(height: min(appsListContentHeight, 440))
                 .animation(.snappy(duration: 0.25), value: monitor.apps.map(\.id))
+                .animation(.snappy(duration: 0.2), value: expandedOutputAppID)
             }
 
             if let message = presentation.launchAtLoginError {
@@ -83,31 +94,70 @@ struct MainPopoverView: View {
             .padding(.bottom, 4)
     }
 
-    /// "앱 · AirPods Pro" — 아래 볼륨들이 어느 출력 장치의 설정인지 보여준다 (장치마다 따로 저장됨)
+    private var appsListContentHeight: CGFloat {
+        var total = CGFloat(monitor.apps.count) * AppRowView.height + 6
+        if let expandedID = expandedOutputAppID,
+           let expandedApp = monitor.apps.first(where: { $0.id == expandedID }) {
+            let disconnected = (expandedApp.customOutputUIDs ?? []).filter { output.device(forUID: $0) == nil }.count
+            total += AppRowView.expandedDrawerHeight(deviceCount: output.devices.count, disconnectedCount: disconnected) + 8
+        }
+        return total
+    }
+
+    /// "앱 · AirPods Pro" — 아래 볼륨들이 어느 출력 장치의 프로필인지 보여준다 (장치마다 따로 저장됨)
     private var appsHeader: some View {
         HStack(spacing: 6) {
             sectionHeader("Apps")
             if let name = monitor.deviceName {
-                Text(name)
+                Text(monitor.isGlobalMultiOutputActive
+                     ? String(localized: "\(name) profile")
+                     : name)
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .padding(.top, 10)
                     .padding(.bottom, 4)
                     .padding(.leading, -12)
-                    .help("App volumes are remembered separately per output device")
+                    .help(monitor.isGlobalMultiOutputActive
+                          ? String(localized: "During multi-output, app volumes follow the primary device (\(name)) while other device profiles stay preserved")
+                          : String(localized: "App volumes are remembered separately per output device"))
             }
             Spacer(minLength: 8)
-            if monitor.hasAnyCustomVolume {
-                Button("Reset All") { monitor.resetAllVolumes() }
-                    .buttonStyle(.plain)
+            appsResetControl
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+                .padding(.trailing, 12)
+        }
+    }
+
+    @ViewBuilder
+    private var appsResetControl: some View {
+        if monitor.hasAnyCustomVolume && monitor.hasAnyMultiOutput {
+            Menu {
+                Button("Reset Everything (Volumes + Multi-Output)") { monitor.resetEverything() }
+                Divider()
+                Button("Reset Volumes Only") { monitor.resetAllVolumes() }
+                Button("Reset Multi-Output Only") { monitor.resetAllOutputs() }
+            } label: {
+                Text("Reset")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .padding(.top, 10)
-                    .padding(.bottom, 4)
-                    .padding(.trailing, 12)
-                    .help("Reset master and all app volumes for this output device to 100%")
             }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Reset volume or multi-output settings")
+        } else if monitor.hasAnyCustomVolume {
+            Button("Reset All") { monitor.resetAllVolumes() }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help("Reset master and all app volumes for this output device to 100%")
+        } else if monitor.hasAnyMultiOutput {
+            Button("Reset Outputs") { monitor.resetAllOutputs() }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help("Reset global multi-output and all per-app output overrides")
         }
     }
 
@@ -117,11 +167,11 @@ struct MainPopoverView: View {
         case .granted:
             EmptyView()
         case .unknown:
-            // 권한은 볼륨을 처음 바꿀 때 요청한다. 그 전에는 배너를 띄울 이유가 없다.
-            if monitor.isMasterActive || monitor.apps.contains(where: \.hasCustomVolume) {
+            // 권한은 시작 시 요청하지만 아직 결정되지 않은 상태에서 탭이 필요하면 배너를 띄운다.
+            if monitor.needsAnyTap {
                 banner(
                     icon: "hourglass",
-                    text: "System Audio Recording permission is required to adjust per-app volume. Please allow it in the prompt.",
+                    text: "System Audio Recording permission is required for per-app volume and multi-output. Please allow it in the prompt.",
                     buttonTitle: "Request Again"
                 ) {
                     monitor.permission.refresh()
@@ -131,7 +181,7 @@ struct MainPopoverView: View {
         case .denied:
             banner(
                 icon: "exclamationmark.triangle.fill",
-                text: "System Audio Recording permission is required for per-app volume control.",
+                text: "System Audio Recording permission is required for per-app volume and multi-output.",
                 buttonTitle: "Open Settings"
             ) {
                 AudioCapturePermission.openSystemSettings()

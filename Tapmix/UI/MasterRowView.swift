@@ -43,8 +43,15 @@ struct MasterRowView: View {
             Button("Reset Master Volume to Default") { monitor.resetMaster() }
                 .disabled(!monitor.isMasterActive)
             Divider()
+            Button("Exit Global Multi-Output") { monitor.resetGlobalMultiOutput() }
+                .disabled(!monitor.isGlobalMultiOutputActive)
+            Button("Reset All Multi-Output (Global + Apps)") { monitor.resetAllOutputs() }
+                .disabled(!monitor.hasAnyMultiOutput)
+            Divider()
             Button("Reset All Volumes for This Device") { monitor.resetAllVolumes() }
                 .disabled(!monitor.hasAnyCustomVolume)
+            Button("Reset All Settings") { monitor.resetEverything() }
+                .disabled(!monitor.hasAnyCustomSetting)
         }
     }
 }

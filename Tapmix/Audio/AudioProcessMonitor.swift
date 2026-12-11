@@ -17,10 +17,14 @@ struct AudioApp: Identifiable {
     /// 슬라이더 위치 (0...maxAppVolume). 실제 게인은 VolumeCurve.gain(for:) 로 바꿔서 쓴다.
     var volume: Float = 1
     var isMuted = false
+    /// 앱별 개별 출력 장치 UID 목록. nil 이면 상단의 기본/전체 다중 출력을 따른다.
+    var customOutputUIDs: [String]? = nil
 
     var settingsKey: String { bundleID ?? name }
-    /// 사용자가 이 앱의 볼륨/음소거를 바꿨는지. 원음 그대로(100%, 음소거 아님)면 탭이 필요 없다.
+    /// 사용자가 이 앱의 볼륨/음소거를 바꿨는지. 원음 그대로(100%, 음소거 아님)면 볼륨용 탭이 필요 없다.
     var hasCustomVolume: Bool { isMuted || volume != 1 }
+    /// 사용자가 이 앱에 개별 출력 장치(단일 또는 다중)를 지정했는지
+    var hasCustomOutput: Bool { !(customOutputUIDs ?? []).isEmpty }
 }
 
 /// 슬라이더 위치 → 게인(진폭 배율). 귀는 소리 크기를 dB(로그)로 느끼므로 위치를 그대로 곱하면
@@ -76,12 +80,20 @@ final class AudioProcessMonitor {
 
     /// 지금 설정이 적용되는 출력 장치 이름 (UI 표시용)
     private(set) var deviceName: String?
+    /// 현재 기본 출력 장치의 UID
+    private(set) var deviceUID: String
+    /// 현재 연결된 실제 출력 장치 UID 집합 (연결/해제 즉시 반응용)
+    private(set) var connectedOutputUIDs: Set<String> = []
+    /// 전체 다중 출력에 포함된 장치 UID 목록. 비어 있으면 기본 출력 장치 하나만 사용한다.
+    private(set) var globalMultiOutputUIDs: [String] = []
+    /// 앱별(settingsKey) 개별 출력 장치 UID 목록. 장치별 볼륨 프로필과 별도로 유지된다.
+    private var appOutputRoutes: [String: [String]] = [:]
 
     private let system = AudioHardwareSystem.shared
     private let ownPID = ProcessInfo.processInfo.processIdentifier
 
     private var taps: [pid_t: ProcessTap] = [:]
-    /// 마스터가 켜져 있을 때 개별 볼륨이 없는 모든 앱을 한 번에 처리하는 공유 탭
+    /// 마스터 또는 전체 다중 출력이 켜져 있을 때 개별 설정이 없는 모든 앱을 한 번에 처리하는 공유 탭
     private var masterTap: ProcessTap?
     private var systemListeners: [PropertyListener] = []
     private var processListeners: [AudioObjectID: PropertyListener] = [:]
@@ -95,21 +107,33 @@ final class AudioProcessMonitor {
     // 아래 settings / recentlyAdjusted / masterVolume / isMasterMuted 는 현재 장치(deviceUID)의 값이다.
     // 저장할 때 profiles[deviceUID] 에 되돌려 쓰고, 장치가 바뀌면 새 장치의 프로필을 불러온다.
     private var profiles: [String: DeviceProfile] = [:]
-    private var deviceUID: String
     private var settings: [String: AppAudioSettings]
     /// 볼륨/음소거를 조절한 앱의 settingsKey, 최근 것부터. 목록 맨 위에 이 순서로 쌓인다.
     private var recentlyAdjusted: [String]
     private static let recentlyAdjustedLimit = 50
     private var isRequestingPermission = false
+    private var permissionWaiters: [@MainActor () -> Void] = []
     private var pendingTapCleanup: DispatchWorkItem?
+    /// UI 에서 기본 출력을 직접 바꿀 때 미리 전환한 장치 UID (뒤따르는 HAL 콜백에서 중복 재생성 방지)
+    private var lastPreSwitchedUID: String?
+    private var lastPreSwitchedAt: Date?
 
     private static let profilesKey = "deviceProfiles"
+    private static let globalMultiOutputKey = "globalMultiOutputUIDs"
+    private static let appOutputRoutesKey = "appOutputRoutes"
 
     init() {
         maxAppVolume = UserDefaults.standard.object(forKey: "maxAppVolume") as? Float ?? 1
         let (uid, name) = Self.currentOutputDevice()
         deviceUID = uid
         deviceName = name
+        connectedOutputUIDs = Self.connectedOutputDeviceUIDs()
+        globalMultiOutputUIDs = UserDefaults.standard.stringArray(forKey: Self.globalMultiOutputKey) ?? []
+        if let data = UserDefaults.standard.data(forKey: Self.appOutputRoutesKey),
+           let decoded = try? JSONDecoder().decode([String: [String]].self, from: data) {
+            appOutputRoutes = decoded
+        }
+
         let loaded = Self.loadProfiles(currentUID: uid)
         profiles = loaded
         let profile = loaded[uid] ?? DeviceProfile()
@@ -120,6 +144,7 @@ final class AudioProcessMonitor {
 
         let processListSelector = kAudioHardwarePropertyProcessObjectList
         let outputDeviceSelector = kAudioHardwarePropertyDefaultOutputDevice
+        let devicesSelector = kAudioHardwarePropertyDevices
         systemListeners = [
             try? PropertyListener(objectID: system.id, selector: processListSelector) { [weak self] in
                 MainActor.assumeIsolated { self?.refresh() }
@@ -127,13 +152,16 @@ final class AudioProcessMonitor {
             try? PropertyListener(objectID: system.id, selector: outputDeviceSelector) { [weak self] in
                 MainActor.assumeIsolated { self?.outputDeviceChanged() }
             },
+            try? PropertyListener(objectID: system.id, selector: devicesSelector) { [weak self] in
+                MainActor.assumeIsolated { self?.devicesChanged() }
+            },
         ].compactMap { $0 }
 
         meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateLevels() }
         }
 
-        // 권한은 실행 시점이 아니라 처음으로 탭이 필요해질 때 (볼륨을 처음 바꿀 때) 요청한다
+        // 초기 프로세스 목록을 읽는다. 권한 요청은 앱 시작 시 TapmixApp 에서 블루투스 권한과 함께 한 번에 진행한다.
         refresh()
     }
 
@@ -252,9 +280,248 @@ final class AudioProcessMonitor {
         resetMaster()
     }
 
-    /// 마스터나 앱 중 하나라도 기본값이 아닌지 (전체 초기화 메뉴 활성화용)
+    /// 마스터나 앱 중 하나라도 기본 볼륨이 아닌지
     var hasAnyCustomVolume: Bool {
         isMasterActive || !settings.isEmpty
+    }
+
+    // MARK: - Multi-output & per-app routing
+
+    /// 현재 연결된 장치 기준으로 실제로 적용 중인 전체 출력 장치 UID 목록.
+    /// 항상 기본 출력 장치(deviceUID)가 맨 앞(클럭 마스터)에 온다.
+    var activeGlobalOutputUIDs: [String] {
+        var result: [String] = []
+        if !deviceUID.isEmpty, connectedOutputUIDs.contains(deviceUID) {
+            result.append(deviceUID)
+        }
+        for uid in globalMultiOutputUIDs where connectedOutputUIDs.contains(uid) && !result.contains(uid) {
+            result.append(uid)
+        }
+        if result.isEmpty, !deviceUID.isEmpty {
+            result.append(deviceUID)
+        }
+        return result
+    }
+
+    /// 전체 다중 출력이 실제로 2개 이상 장치로 활성화되어 있는지
+    var isGlobalMultiOutputActive: Bool {
+        activeGlobalOutputUIDs.count > 1
+    }
+
+    /// 특정 앱에 개별 출력 지정이 하나라도 있는지
+    var hasAnyCustomAppOutput: Bool {
+        !appOutputRoutes.isEmpty
+    }
+
+    /// 전체 다중 출력 또는 앱별 출력 지정이 하나라도 설정되어 있는지
+    var hasAnyMultiOutput: Bool {
+        isGlobalMultiOutputActive || !globalMultiOutputUIDs.isEmpty || hasAnyCustomAppOutput
+    }
+
+    /// 볼륨 또는 출력 설정 중 하나라도 기본값이 아닌지
+    var hasAnyCustomSetting: Bool {
+        hasAnyCustomVolume || hasAnyMultiOutput
+    }
+
+    /// 권한 배너 표시 여부: 탭이 하나라도 필요한 상태인지
+    var needsAnyTap: Bool {
+        isMasterActive || isGlobalMultiOutputActive || apps.contains { needsIndividualTap(for: $0) }
+    }
+
+    func isInGlobalMultiOutput(uid: String) -> Bool {
+        activeGlobalOutputUIDs.contains(uid)
+    }
+
+    /// 앱의 개별 출력 설정 중 현재 연결된 장치가 하나라도 있는지
+    func hasConnectedCustomOutput(for app: AudioApp) -> Bool {
+        guard let custom = app.customOutputUIDs, !custom.isEmpty else { return false }
+        return custom.contains { connectedOutputUIDs.contains($0) }
+    }
+
+    /// 이 앱에 실제로 적용할 출력 장치 UID 목록 (개별 지정이 모두 연결 해제됐으면 전체 출력으로 폴백)
+    func effectiveOutputUIDs(for app: AudioApp) -> [String] {
+        if let custom = app.customOutputUIDs, !custom.isEmpty {
+            let connected = custom.filter { connectedOutputUIDs.contains($0) }
+            if !connected.isEmpty {
+                // 시스템 기본 출력이 포함되어 있으면 클럭 마스터로 맨 앞에 둔다
+                if connected.contains(deviceUID) {
+                    return [deviceUID] + connected.filter { $0 != deviceUID }
+                }
+                return connected
+            }
+        }
+        return activeGlobalOutputUIDs
+    }
+
+    /// 전체 다중 출력에서 특정 장치를 추가하거나 제외한다.
+    /// 기본 출력 장치를 체크 해제하면 남은 첫 번째 장치로 기본 출력을 옮긴다.
+    func toggleGlobalMultiOutput(uid: String) {
+        guard !uid.isEmpty, !uid.hasPrefix(ProcessTap.aggregateUIDPrefix) else { return }
+        var list = activeGlobalOutputUIDs
+        if list.isEmpty, !deviceUID.isEmpty {
+            list = [deviceUID]
+        }
+
+        if list.contains(uid) {
+            list.removeAll { $0 == uid }
+            guard let nextPrimary = list.first else { return }
+            if uid == deviceUID {
+                // 기본 장치를 제외한 경우: 남은 목록을 먼저 저장한 뒤 기본 출력을 남은 장치로 무중단 전환한다
+                globalMultiOutputUIDs = list.count > 1 ? list : []
+                saveGlobalMultiOutput()
+                let nextName = Self.outputDeviceName(forUID: nextPrimary)
+                switchOutputDevice(toUID: nextPrimary, name: nextName) {
+                    self.setSystemDefaultOutputDevice(uid: nextPrimary)
+                }
+                return
+            } else {
+                globalMultiOutputUIDs = list.count > 1 ? list : []
+            }
+        } else {
+            list.append(uid)
+            globalMultiOutputUIDs = list
+        }
+
+        saveGlobalMultiOutput()
+        pendingTapCleanup?.cancel()
+        pendingTapCleanup = nil
+        syncTaps()
+    }
+
+    /// 전체 다중 출력을 해제하고 현재 기본 출력 장치 단일 출력으로 되돌린다.
+    /// 각 장치의 볼륨 프로필과 개별 앱 출력 지정은 유지한다.
+    func resetGlobalMultiOutput() {
+        guard !globalMultiOutputUIDs.isEmpty else { return }
+        globalMultiOutputUIDs = []
+        saveGlobalMultiOutput()
+        pendingTapCleanup?.cancel()
+        pendingTapCleanup = nil
+        syncTaps()
+    }
+
+    /// 특정 앱의 개별 출력 장치 목록에서 장치를 추가/제거한다.
+    /// 마지막 장치를 해제하면 "기본 출력 따르기" 로 자동 복귀한다.
+    func toggleAppOutput(uid: String, for pid: pid_t) {
+        guard !uid.isEmpty, !uid.hasPrefix(ProcessTap.aggregateUIDPrefix),
+              let index = apps.firstIndex(where: { $0.id == pid })
+        else { return }
+
+        var list = apps[index].customOutputUIDs ?? []
+        if list.contains(uid) {
+            list.removeAll { $0 == uid }
+        } else {
+            list.append(uid)
+        }
+
+        if list.isEmpty {
+            apps[index].customOutputUIDs = nil
+            appOutputRoutes[apps[index].settingsKey] = nil
+        } else {
+            apps[index].customOutputUIDs = list
+            appOutputRoutes[apps[index].settingsKey] = list
+        }
+        saveAppOutputRoutes()
+        pendingTapCleanup?.cancel()
+        pendingTapCleanup = nil
+        syncTaps()
+    }
+
+    /// 특정 앱의 출력을 "기본 출력 따르기" 로 초기화한다. (볼륨 설정은 유지)
+    func resetAppOutput(for pid: pid_t) {
+        guard let index = apps.firstIndex(where: { $0.id == pid }) else { return }
+        apps[index].customOutputUIDs = nil
+        appOutputRoutes[apps[index].settingsKey] = nil
+        saveAppOutputRoutes()
+        pendingTapCleanup?.cancel()
+        pendingTapCleanup = nil
+        syncTaps()
+    }
+
+    /// 특정 앱의 볼륨과 개별 출력 설정을 모두 기본값으로 되돌린다.
+    func resetAppAll(for pid: pid_t) {
+        guard let index = apps.firstIndex(where: { $0.id == pid }) else { return }
+        apps[index].customOutputUIDs = nil
+        appOutputRoutes[apps[index].settingsKey] = nil
+        saveAppOutputRoutes()
+        resetVolume(for: pid)
+        syncTaps()
+    }
+
+    /// 전체 다중 출력과 모든 앱의 개별 출력 지정을 초기화한다. (각 기기별 볼륨 프로필은 유지)
+    func resetAllOutputs() {
+        globalMultiOutputUIDs = []
+        appOutputRoutes = [:]
+        for index in apps.indices {
+            apps[index].customOutputUIDs = nil
+        }
+        saveGlobalMultiOutput()
+        saveAppOutputRoutes()
+        pendingTapCleanup?.cancel()
+        pendingTapCleanup = nil
+        syncTaps()
+    }
+
+    /// 현재 장치의 모든 볼륨 + 모든 다중 출력/앱별 출력 지정을 초기화한다.
+    /// 다른 장치의 저장된 볼륨 프로필은 건드리지 않는다.
+    func resetEverything() {
+        globalMultiOutputUIDs = []
+        appOutputRoutes = [:]
+        for index in apps.indices {
+            apps[index].customOutputUIDs = nil
+        }
+        saveGlobalMultiOutput()
+        saveAppOutputRoutes()
+        resetAllVolumes()
+        pendingTapCleanup?.cancel()
+        pendingTapCleanup = nil
+        syncTaps()
+    }
+
+    /// UI 등에서 기본 출력 장치를 바꿀 때 호출한다.
+    /// 시스템 기본 출력을 바꾸기 *전에* 새 장치용 탭을 미리 `.muted` 로 붙이고,
+    /// 더 이상 필요 없는 옛 탭은 기본 출력이 바뀐 *뒤에* 해제해 전환 순간 100% 원음이 튀지 않게 한다.
+    func switchOutputDevice(toUID uid: String, name: String?, performSwitch: () -> Void) {
+        connectedOutputUIDs = Self.connectedOutputDeviceUIDs()
+        guard uid != deviceUID, !uid.isEmpty, !uid.hasPrefix(ProcessTap.aggregateUIDPrefix) else {
+            performSwitch()
+            return
+        }
+
+        applyOutputDeviceProfileSwitch(toUID: uid, name: name)
+        lastPreSwitchedUID = uid
+        lastPreSwitchedAt = Date()
+
+        // 1. 기본 출력 전환 전에 새 장치용 탭을 먼저 확보하고, 제거될 옛 탭은 음소거를 유지한 채 출력만 끈다
+        let obsoleteTaps = syncTaps(preferImmediateMute: true, deferRemoval: true)
+
+        // 2. 실제 macOS 기본 출력 장치 전환
+        performSwitch()
+
+        // 3. coreaudiod 가 새 기본 장치로 스트림을 넘긴 직후, 더 이상 필요 없는 옛 탭의 음소거를 풀어 원음 복귀
+        if !obsoleteTaps.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                for tap in obsoleteTaps {
+                    tap.release()
+                }
+            }
+        }
+    }
+
+    private func setSystemDefaultOutputDevice(uid: String) {
+        guard let devices = try? system.devices,
+              let target = devices.first(where: { (try? $0.uid) == uid })
+        else { return }
+        try? system.setDefaultOutputDevice(target)
+    }
+
+    private func needsIndividualTap(for app: AudioApp) -> Bool {
+        if app.hasCustomVolume { return true }
+        if hasConnectedCustomOutput(for: app) {
+            let targets = effectiveOutputUIDs(for: app)
+            if targets == [deviceUID] && !isMasterActive { return false }
+            return true
+        }
+        return false
     }
 
     /// 조절한 앱을 목록 맨 위로 올린다. 슬라이더는 드래그가 끝났을 때 부른다 —
@@ -305,13 +572,33 @@ final class AudioProcessMonitor {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
 
-    /// 사용자가 배너에서 직접 권한을 요청할 때
-    func requestPermission() {
+    /// 앱 시작 시 아직 결정되지 않은 오디오 녹음 권한을 미리 요청한다.
+    /// 이미 결정된 상태면 즉시 completion 을 부른다.
+    func requestPermissionIfNeeded(completion: @escaping @MainActor () -> Void) {
+        permission.refresh()
+        guard permission.status == .unknown else {
+            completion()
+            return
+        }
+        requestPermission(completion: completion)
+    }
+
+    /// 사용자가 배너에서 직접 권한을 요청하거나, 시작 시/탭 생성 시 권한이 필요할 때
+    func requestPermission(completion: (@MainActor () -> Void)? = nil) {
+        if let completion {
+            permissionWaiters.append(completion)
+        }
         guard !isRequestingPermission else { return }
         isRequestingPermission = true
         permission.request { [weak self] in
-            self?.isRequestingPermission = false
-            self?.syncTaps()
+            guard let self else { return }
+            self.isRequestingPermission = false
+            self.syncTaps()
+            let waiters = self.permissionWaiters
+            self.permissionWaiters = []
+            for waiter in waiters {
+                waiter()
+            }
         }
     }
 
@@ -368,7 +655,9 @@ final class AudioProcessMonitor {
             let bundleID = group.running?.bundleIdentifier ?? group.fallbackBundleID
             let (name, icon) = Self.displayInfo(pid: pid, bundleID: bundleID, running: group.running)
             let previous = apps.first { $0.id == pid }
-            let saved = settings[bundleID ?? name]
+            let settingsKey = bundleID ?? name
+            let saved = settings[settingsKey]
+            let savedRoute = appOutputRoutes[settingsKey]
 
             next.append(AudioApp(
                 id: pid,
@@ -379,7 +668,8 @@ final class AudioProcessMonitor {
                 isPlaying: group.isPlaying,
                 level: previous?.level ?? 0,
                 volume: min(previous?.volume ?? saved?.volume ?? 1, maxAppVolume),
-                isMuted: previous?.isMuted ?? saved?.isMuted ?? false
+                isMuted: previous?.isMuted ?? saved?.isMuted ?? false,
+                customOutputUIDs: previous?.customOutputUIDs ?? savedRoute
             ))
         }
         apps = sorted(next)
@@ -418,20 +708,30 @@ final class AudioProcessMonitor {
 
     // MARK: - Taps
 
-    /// 볼륨/음소거를 직접 바꾼 앱은 개별 탭으로, 마스터가 켜져 있을 때 나머지 모든 앱은
-    /// 마스터 탭 하나로 묶어 관리한다. 프로세스 구성이 바뀌면 인플레이스 갱신을 먼저 시도하고
-    /// 실패하면 새 탭을 먼저 띄운 뒤 이전 탭을 떼어 소리가 원음으로 튀지 않게 한다.
-    private func syncTaps() {
-        let needed = apps.filter(\.hasCustomVolume)
+    /// 볼륨/음소거 또는 개별 출력을 지정한 앱은 개별 탭으로, 마스터나 전체 다중 출력이 켜져 있을 때
+    /// 나머지 모든 앱은 마스터 탭 하나로 묶어 관리한다.
+    /// 기존 탭을 교체할 때는 먼저 이전 탭의 출력만 끄고(원래 경로 음소거 유지), 새 탭을 `.muted` 로 붙인 뒤
+    /// 이전 탭을 `supersede()` 로 정리해 출력 전환·다중 출력 변경 시 원음(100%)이 잠깐 튀는 현상을 막는다.
+    @discardableResult
+    private func syncTaps(
+        preferImmediateMute: Bool = false,
+        forceRecreateAll: Bool = false,
+        deferRemoval: Bool = false
+    ) -> [ProcessTap] {
+        let defaultTargets = activeGlobalOutputUIDs
+        let globalMulti = defaultTargets.count > 1
+
+        let needed = apps.filter { needsIndividualTap(for: $0) }
         let neededPIDs = Set(needed.map(\.id))
-        let masterProcessIDs: [AudioObjectID] = isMasterActive
-            ? Array(Set(apps.filter { !$0.hasCustomVolume }.flatMap(\.processIDs))).sorted()
+        let masterApps = apps.filter { !neededPIDs.contains($0.id) && !hasConnectedCustomOutput(for: $0) }
+        let masterProcessIDs: [AudioObjectID] = (isMasterActive || globalMulti)
+            ? Array(Set(masterApps.flatMap(\.processIDs))).sorted()
             : []
 
         guard !needed.isEmpty || !masterProcessIDs.isEmpty else {
-            removeAllTaps()
+            let obsolete = detachAllTaps(deferRelease: deferRemoval)
             errorMessage = nil
-            return
+            return obsolete
         }
 
         switch permission.status {
@@ -439,40 +739,63 @@ final class AudioProcessMonitor {
             break
         case .unknown:
             requestPermission()
-            return
+            return []
         case .denied:
-            removeAllTaps()
-            return
+            let obsolete = detachAllTaps(deferRelease: deferRemoval)
+            return obsolete
         }
 
         var failure: String?
+        var deferredObsolete: [ProcessTap] = []
 
-        // 1. 개별 볼륨/음소거 앱의 탭을 먼저 확보 (마스터 탭에서 빠지기 전에 뮤트를 이어받도록)
+        // 1. 개별 볼륨/음소거/개별 출력 앱의 탭을 먼저 확보 (마스터 탭에서 빠지기 전에 뮤트를 이어받도록)
         for app in needed {
+            let targets = effectiveOutputUIDs(for: app)
+            let targetGain = gain(for: app)
             if let existing = taps[app.id] {
-                if existing.processIDs == app.processIDs { continue }
-                do {
-                    try existing.updateProcessIDs(app.processIDs)
-                    log.notice("tap updated for \(app.name, privacy: .public) procs=\(app.processIDs, privacy: .public)")
-                    continue
-                } catch {
+                existing.control.gain.store(targetGain, ordering: .relaxed)
+                if !forceRecreateAll && existing.outputDeviceUIDs == targets {
+                    if existing.processIDs == app.processIDs { continue }
                     do {
-                        let replacement = try ProcessTap(processIDs: app.processIDs, gain: gain(for: app))
-                        existing.release()
-                        taps[app.id] = replacement
-                        log.notice("tap recreated for \(app.name, privacy: .public) procs=\(app.processIDs, privacy: .public)")
+                        try existing.updateProcessIDs(app.processIDs)
+                        log.notice("tap updated for \(app.name, privacy: .public) procs=\(app.processIDs, privacy: .public)")
+                        continue
                     } catch {
-                        existing.release()
-                        taps[app.id] = nil
-                        failure = "\(app.name): \(error.localizedDescription)"
-                        log.error("tap FAILED for \(app.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        // 아래 재생성 경로로 진행
                     }
-                    continue
                 }
+                // 이전 장치 소리를 즉시 차단하되 원래 경로 음소거는 유지한 채 새 탭을 먼저 붙인다
+                existing.silence()
+                do {
+                    let replacement = try ProcessTap(
+                        processIDs: app.processIDs,
+                        outputDeviceUIDs: targets,
+                        gain: targetGain,
+                        initiallyMuted: true,
+                        waitForStart: false
+                    )
+                    existing.supersede()
+                    taps[app.id] = replacement
+                    log.notice("tap recreated for \(app.name, privacy: .public) procs=\(app.processIDs, privacy: .public) outputs=\(targets, privacy: .public)")
+                } catch {
+                    existing.release()
+                    taps[app.id] = nil
+                    failure = "\(app.name): \(error.localizedDescription)"
+                    log.error("tap FAILED for \(app.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
+                continue
             }
+
+            let immediateMute = preferImmediateMute || !app.isPlaying
             do {
-                taps[app.id] = try ProcessTap(processIDs: app.processIDs, gain: gain(for: app))
-                log.notice("tap OK for \(app.name, privacy: .public) procs=\(app.processIDs, privacy: .public)")
+                taps[app.id] = try ProcessTap(
+                    processIDs: app.processIDs,
+                    outputDeviceUIDs: targets,
+                    gain: targetGain,
+                    initiallyMuted: immediateMute,
+                    waitForStart: !immediateMute
+                )
+                log.notice("tap OK for \(app.name, privacy: .public) procs=\(app.processIDs, privacy: .public) outputs=\(targets, privacy: .public)")
             } catch {
                 taps[app.id] = nil
                 failure = "\(app.name): \(error.localizedDescription)"
@@ -482,30 +805,69 @@ final class AudioProcessMonitor {
 
         // 2. 마스터 탭 갱신 (개별 탭이 해제되기 전에 합류시켜 100% 튐 방지)
         if masterProcessIDs.isEmpty {
-            removeMasterTap()
+            if let existing = masterTap {
+                masterTap = nil
+                let coveredByIndividual = Set(taps.values.flatMap(\.processIDs))
+                let allCovered = !existing.processIDs.isEmpty && existing.processIDs.allSatisfy { coveredByIndividual.contains($0) }
+                if allCovered {
+                    existing.supersede()
+                } else if deferRemoval {
+                    existing.silence()
+                    deferredObsolete.append(existing)
+                } else {
+                    existing.release()
+                }
+                log.notice("master tap removed")
+            }
         } else if let existing = masterTap {
-            if existing.processIDs != masterProcessIDs {
+            existing.control.gain.store(masterGain, ordering: .relaxed)
+            let needsRecreate: Bool
+            if forceRecreateAll || existing.outputDeviceUIDs != defaultTargets {
+                needsRecreate = true
+            } else if existing.processIDs != masterProcessIDs {
                 do {
                     try existing.updateProcessIDs(masterProcessIDs)
                     log.notice("master tap updated procs=\(masterProcessIDs, privacy: .public)")
+                    needsRecreate = false
                 } catch {
-                    do {
-                        let replacement = try ProcessTap(processIDs: masterProcessIDs, gain: masterGain)
-                        existing.release()
-                        masterTap = replacement
-                        log.notice("master tap recreated procs=\(masterProcessIDs, privacy: .public)")
-                    } catch {
-                        existing.release()
-                        masterTap = nil
-                        failure = failure ?? String(localized: "All Apps: \(error.localizedDescription)")
-                        log.error("master tap FAILED: \(error.localizedDescription, privacy: .public)")
-                    }
+                    needsRecreate = true
+                }
+            } else {
+                needsRecreate = false
+            }
+
+            if needsRecreate {
+                existing.silence()
+                do {
+                    let replacement = try ProcessTap(
+                        processIDs: masterProcessIDs,
+                        outputDeviceUIDs: defaultTargets,
+                        gain: masterGain,
+                        initiallyMuted: true,
+                        waitForStart: false
+                    )
+                    existing.supersede()
+                    masterTap = replacement
+                    log.notice("master tap recreated procs=\(masterProcessIDs, privacy: .public) outputs=\(defaultTargets, privacy: .public)")
+                } catch {
+                    existing.release()
+                    masterTap = nil
+                    failure = failure ?? String(localized: "All Apps: \(error.localizedDescription)")
+                    log.error("master tap FAILED: \(error.localizedDescription, privacy: .public)")
                 }
             }
         } else {
+            let anyMasterAppPlaying = masterApps.contains(where: \.isPlaying)
+            let immediateMute = preferImmediateMute || !anyMasterAppPlaying
             do {
-                masterTap = try ProcessTap(processIDs: masterProcessIDs, gain: masterGain)
-                log.notice("master tap OK procs=\(masterProcessIDs, privacy: .public)")
+                masterTap = try ProcessTap(
+                    processIDs: masterProcessIDs,
+                    outputDeviceUIDs: defaultTargets,
+                    gain: masterGain,
+                    initiallyMuted: immediateMute,
+                    waitForStart: !immediateMute
+                )
+                log.notice("master tap OK procs=\(masterProcessIDs, privacy: .public) outputs=\(defaultTargets, privacy: .public)")
             } catch {
                 masterTap = nil
                 failure = failure ?? String(localized: "All Apps: \(error.localizedDescription)")
@@ -514,35 +876,47 @@ final class AudioProcessMonitor {
         }
 
         // 3. 더 이상 개별 탭이 필요 없는 앱의 탭 정리
+        //    마스터 탭으로 합류한 앱은 원래 경로 음소거를 풀지 않도록 supersede() 를 쓴다.
+        let masterProcessSet = Set(masterTap?.processIDs ?? [])
         for pid in taps.keys where !neededPIDs.contains(pid) {
-            removeTap(for: pid)
+            guard let oldTap = taps.removeValue(forKey: pid) else { continue }
+            let movedToMaster = !oldTap.processIDs.isEmpty && oldTap.processIDs.allSatisfy { masterProcessSet.contains($0) }
+            if movedToMaster {
+                oldTap.supersede()
+            } else if deferRemoval {
+                oldTap.silence()
+                deferredObsolete.append(oldTap)
+            } else {
+                oldTap.release()
+            }
+            log.notice("tap removed for pid \(pid, privacy: .public)")
         }
 
         errorMessage = failure
+        return deferredObsolete
     }
 
-    private func rebuildAllTaps() {
-        removeAllTaps()
-        syncTaps()
-    }
-
-    private func removeTap(for pid: pid_t) {
-        taps[pid]?.release()
-        taps[pid] = nil
-        log.notice("tap removed for pid \(pid, privacy: .public)")
-    }
-
-    private func removeMasterTap() {
-        guard let tap = masterTap else { return }
-        tap.release()
-        masterTap = nil
-        log.notice("master tap removed")
-    }
-
-    private func removeAllTaps() {
-        for tap in taps.values { tap.release() }
+    private func detachAllTaps(deferRelease: Bool) -> [ProcessTap] {
+        var detached: [ProcessTap] = []
+        for tap in taps.values {
+            if deferRelease {
+                tap.silence()
+                detached.append(tap)
+            } else {
+                tap.release()
+            }
+        }
         taps = [:]
-        removeMasterTap()
+        if let masterTap {
+            self.masterTap = nil
+            if deferRelease {
+                masterTap.silence()
+                detached.append(masterTap)
+            } else {
+                masterTap.release()
+            }
+        }
+        return detached
     }
 
     private var debugTick = 0
@@ -587,35 +961,106 @@ final class AudioProcessMonitor {
 
     // MARK: - Settings
 
-    /// 기본 출력 장치가 바뀌었을 때: 이전 장치 설정을 저장하고 새 장치의 설정으로 전환한 뒤 탭을 다시 만든다.
-    /// (탭의 aggregate 는 옛 장치에 묶여 있으므로 장치가 같더라도 다시 만든다)
+    /// 출력 장치 목록이 바뀌었을 때 (블루투스/USB 연결·해제): 연결된 장치 집합을 갱신하고 탭을 동기화한다.
+    private func devicesChanged() {
+        let updated = Self.connectedOutputDeviceUIDs()
+        guard updated != connectedOutputUIDs else { return }
+        connectedOutputUIDs = updated
+        log.notice("output devices changed: \(updated.count, privacy: .public) connected")
+        syncTaps()
+    }
+
+    /// 기본 출력 장치가 바뀌었을 때: 이전 장치 설정을 저장하고 새 장치의 설정으로 전환한 뒤
+    /// 기존 탭을 먼저 떼지 않고(원음 튐 방지) 새 탭으로 무중단 교체한다.
     private func outputDeviceChanged() {
+        connectedOutputUIDs = Self.connectedOutputDeviceUIDs()
         let (uid, name) = Self.currentOutputDevice()
-        if uid != deviceUID, !uid.hasPrefix(ProcessTap.aggregateUIDPrefix) {
-            saveSettings()
-            deviceUID = uid
-            deviceName = name
-            let profile = profiles[uid] ?? DeviceProfile()
-            settings = profile.apps
-            masterVolume = profile.masterVolume
-            isMasterMuted = profile.isMasterMuted
-            recentlyAdjusted = profile.recentlyAdjusted
-            for index in apps.indices {
-                let saved = settings[apps[index].settingsKey]
-                apps[index].volume = min(saved?.volume ?? 1, maxAppVolume)
-                apps[index].isMuted = saved?.isMuted ?? false
-            }
-            apps = sorted(apps)
-            pendingTapCleanup?.cancel()
-            pendingTapCleanup = nil
-            log.notice("output device → \(name ?? uid, privacy: .public), \(self.settings.count, privacy: .public) app settings")
+        guard !uid.hasPrefix(ProcessTap.aggregateUIDPrefix) else { return }
+
+        if uid != deviceUID {
+            lastPreSwitchedUID = nil
+            lastPreSwitchedAt = nil
+            applyOutputDeviceProfileSwitch(toUID: uid, name: name)
+            syncTaps(preferImmediateMute: true)
+            return
         }
-        rebuildAllTaps()
+
+        // UI 의 switchOutputDevice 에서 이미 새 장치용 탭으로 교체한 직후의 HAL 알림이면 중복 재생성을 건너뛴다.
+        if lastPreSwitchedUID == uid,
+           let at = lastPreSwitchedAt,
+           Date().timeIntervalSince(at) < 2.0 {
+            lastPreSwitchedUID = nil
+            lastPreSwitchedAt = nil
+            if let name { deviceName = name }
+            syncTaps(preferImmediateMute: true)
+            return
+        }
+
+        // 같은 UID 로 재알림된 경우(예: AirPlay/BT 재구성)에도 기존 탭을 먼저 떼지 않고 make-before-break 로 갱신한다.
+        syncTaps(preferImmediateMute: true, forceRecreateAll: true)
+    }
+
+    private func applyOutputDeviceProfileSwitch(toUID uid: String, name: String?) {
+        saveSettings()
+        deviceUID = uid
+        deviceName = name ?? Self.outputDeviceName(forUID: uid)
+        let profile = profiles[uid] ?? DeviceProfile()
+        settings = profile.apps
+        masterVolume = profile.masterVolume
+        isMasterMuted = profile.isMasterMuted
+        recentlyAdjusted = profile.recentlyAdjusted
+        for index in apps.indices {
+            let saved = settings[apps[index].settingsKey]
+            apps[index].volume = min(saved?.volume ?? 1, maxAppVolume)
+            apps[index].isMuted = saved?.isMuted ?? false
+        }
+        apps = sorted(apps)
+        // 다중 출력 그룹 밖의 새 장치로 전환한 경우(예: AirPods 착용) 전체 다중 출력을 깔끔하게 해제한다.
+        // 그룹 안의 장치로 기준 장치만 바꾼 경우에는 다중 출력을 유지한 채 기준 장치 프로필만 전환한다.
+        if !globalMultiOutputUIDs.isEmpty, !globalMultiOutputUIDs.contains(uid) {
+            globalMultiOutputUIDs = []
+            saveGlobalMultiOutput()
+        }
+        pendingTapCleanup?.cancel()
+        pendingTapCleanup = nil
+        log.notice("output device → \(self.deviceName ?? uid, privacy: .public), \(self.settings.count, privacy: .public) app settings")
+    }
+
+    private static func outputDeviceName(forUID uid: String) -> String? {
+        guard let all = try? AudioHardwareSystem.shared.devices,
+              let match = all.first(where: { (try? $0.uid) == uid })
+        else { return nil }
+        return try? match.name
     }
 
     private static func currentOutputDevice() -> (uid: String, name: String?) {
         let device = try? AudioHardwareSystem.shared.defaultOutputDevice
         return ((try? device?.uid) ?? "", try? device?.name)
+    }
+
+    private static func connectedOutputDeviceUIDs() -> Set<String> {
+        let all = (try? AudioHardwareSystem.shared.devices) ?? []
+        var result = Set<String>()
+        for device in all {
+            guard let config = try? device.outputStreamConfiguration,
+                  config.contains(where: { $0.mNumberChannels > 0 }),
+                  (try? device.isHidden) != true,
+                  let uid = try? device.uid,
+                  !uid.isEmpty,
+                  !uid.hasPrefix(ProcessTap.aggregateUIDPrefix)
+            else { continue }
+            result.insert(uid)
+        }
+        return result
+    }
+
+    private func saveGlobalMultiOutput() {
+        UserDefaults.standard.set(globalMultiOutputUIDs, forKey: Self.globalMultiOutputKey)
+    }
+
+    private func saveAppOutputRoutes() {
+        guard let data = try? JSONEncoder().encode(appOutputRoutes) else { return }
+        UserDefaults.standard.set(data, forKey: Self.appOutputRoutesKey)
     }
 
     private func saveSettings() {

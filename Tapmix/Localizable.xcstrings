@@ -1,12 +1,32 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ profile" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 기준"
+          }
+        }
+      }
+    },
     "%lld%% (Boost)" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld%% (부스트)"
+          }
+        }
+      }
+    },
+    "Add to global multi-output" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전체 다중 출력에 추가"
           }
         }
       }
@@ -81,6 +101,26 @@
         }
       }
     },
+    "Choose output device(s) for this app (single or multi-output)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 앱의 출력 장치 지정 (단일 또는 다중 출력)"
+          }
+        }
+      }
+    },
+    "Click to remove disconnected device (%@)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클릭하면 연결 해제된 장치(%@)를 목록에서 제거합니다"
+          }
+        }
+      }
+    },
     "Connection to %@ timed out." : {
       "localizations" : {
         "ko" : {
@@ -91,12 +131,62 @@
         }
       }
     },
+    "Could not find an output device." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "출력 장치를 찾을 수 없습니다."
+          }
+        }
+      }
+    },
     "Could not find the default output device." : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "기본 출력 장치를 찾을 수 없습니다."
+          }
+        }
+      }
+    },
+    "Custom output: %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개별 출력: %@"
+          }
+        }
+      }
+    },
+    "Default Device" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 장치"
+          }
+        }
+      }
+    },
+    "Disable global multi-output and use only the primary output device" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전체 다중 출력을 해제하고 기본 출력 장치만 사용합니다"
+          }
+        }
+      }
+    },
+    "Disconnected Device" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결 해제된 장치"
           }
         }
       }
@@ -117,6 +207,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "더블클릭하면 기본값(100%)으로 초기화"
+          }
+        }
+      }
+    },
+    "During multi-output, app volumes follow the primary device (%@) while other device profiles stay preserved" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다중 출력 중 앱 볼륨은 기준 장치(%@)의 프로필을 따르며, 다른 장치의 프로필은 그대로 유지됩니다"
+          }
+        }
+      }
+    },
+    "Exit Global Multi-Output" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전체 다중 출력 해제"
+          }
+        }
+      }
+    },
+    "Exit Multi-Output" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다중 출력 해제"
           }
         }
       }
@@ -171,6 +291,36 @@
         }
       }
     },
+    "Fallback" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴백"
+          }
+        }
+      }
+    },
+    "Fixed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고정"
+          }
+        }
+      }
+    },
+    "Follow Default Output" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 출력 따르기"
+          }
+        }
+      }
+    },
     "Keep Window on Top" : {
       "localizations" : {
         "ko" : {
@@ -211,6 +361,26 @@
         }
       }
     },
+    "Multi %lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다중 %lld"
+          }
+        }
+      }
+    },
+    "Multi-output: %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다중 출력: %@"
+          }
+        }
+      }
+    },
     "Mute" : {
       "localizations" : {
         "ko" : {
@@ -231,12 +401,12 @@
         }
       }
     },
-    "Open in Window" : {
+    "No output devices connected" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "창으로 열기"
+            "value" : "연결된 출력 장치가 없습니다"
           }
         }
       }
@@ -271,12 +441,42 @@
         }
       }
     },
+    "Open in Window" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "창으로 열기"
+          }
+        }
+      }
+    },
     "Output" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "출력"
+          }
+        }
+      }
+    },
+    "Output Devices (Multi-Select)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "출력 장치 (복수 선택 가능)"
+          }
+        }
+      }
+    },
+    "Outputting simultaneously to all selected devices. Adjust each device's hardware volume independently." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 모든 장치로 동시에 출력 중입니다. 각 장치의 볼륨을 개별 조절할 수 있습니다."
           }
         }
       }
@@ -291,12 +491,52 @@
         }
       }
     },
+    "Primary" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본"
+          }
+        }
+      }
+    },
+    "Primary output device — used for app volume profiles and clock sync" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기준 출력 장치 — 앱 볼륨 프로필과 클럭 기준"
+          }
+        }
+      }
+    },
     "Quit" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "종료"
+          }
+        }
+      }
+    },
+    "Remove" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제거"
+          }
+        }
+      }
+    },
+    "Remove from global multi-output" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전체 다중 출력에서 제외"
           }
         }
       }
@@ -311,12 +551,52 @@
         }
       }
     },
+    "Reset" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "초기화"
+          }
+        }
+      }
+    },
     "Reset All" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "모두 초기화"
+          }
+        }
+      }
+    },
+    "Reset All Multi-Output (Global + Apps)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 다중 출력 초기화 (전체 + 앱별)"
+          }
+        }
+      }
+    },
+    "Reset All Settings" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 설정 초기화"
+          }
+        }
+      }
+    },
+    "Reset All Settings for This App" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 앱 설정 모두 초기화"
           }
         }
       }
@@ -331,12 +611,12 @@
         }
       }
     },
-    "Reset master and all app volumes for this output device to 100%" : {
+    "Reset Everything (Volumes + Multi-Output)" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 출력 장치의 마스터와 모든 앱 볼륨을 100% 로 되돌립니다"
+            "value" : "모두 초기화 (볼륨 + 다중 출력)"
           }
         }
       }
@@ -351,12 +631,32 @@
         }
       }
     },
-    "Reset to default (100%)" : {
+    "Reset Multi-Output Only" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "기본값(100%)으로 초기화"
+            "value" : "다중 출력만 초기화"
+          }
+        }
+      }
+    },
+    "Reset Output (Follow Default)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "출력 초기화 (기본 출력 따르기)"
+          }
+        }
+      }
+    },
+    "Reset Outputs" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "출력 초기화"
           }
         }
       }
@@ -371,12 +671,82 @@
         }
       }
     },
+    "Reset Volumes Only" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "볼륨만 초기화"
+          }
+        }
+      }
+    },
+    "Reset global multi-output and all per-app output overrides" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전체 다중 출력과 모든 앱별 출력 지정을 초기화합니다"
+          }
+        }
+      }
+    },
+    "Reset master and all app volumes for this output device to 100%" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 출력 장치의 마스터와 모든 앱 볼륨을 100% 로 되돌립니다"
+          }
+        }
+      }
+    },
+    "Reset to default (100%)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본값(100%)으로 초기화"
+          }
+        }
+      }
+    },
+    "Reset volume or multi-output settings" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "볼륨 또는 다중 출력 설정을 초기화합니다"
+          }
+        }
+      }
+    },
+    "Return to following default output" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 출력 따르기로 되돌립니다"
+          }
+        }
+      }
+    },
     "Scale all app volumes together while keeping their relative ratios" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "모든 앱의 볼륨을 같은 비율로 조절합니다"
+          }
+        }
+      }
+    },
+    "Selected output device is disconnected; falling back to default output" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지정한 출력 장치가 연결되어 있지 않아 기본 출력으로 재생 중입니다"
           }
         }
       }
@@ -411,6 +781,26 @@
         }
       }
     },
+    "System Audio Recording permission is required for per-app volume and multi-output." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱별 볼륨과 다중 출력에는 시스템 오디오 녹음 권한이 필요합니다."
+          }
+        }
+      }
+    },
+    "System Audio Recording permission is required for per-app volume and multi-output. Please allow it in the prompt." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱별 볼륨과 다중 출력을 적용하려면 시스템 오디오 녹음 권한이 필요합니다. 프롬프트에서 허용해 주세요."
+          }
+        }
+      }
+    },
     "System Audio Recording permission is required for per-app volume control." : {
       "localizations" : {
         "ko" : {
@@ -437,6 +827,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "시스템 볼륨 상한"
+          }
+        }
+      }
+    },
+    "This device does not support system volume control" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 장치는 시스템 볼륨 조절을 지원하지 않습니다"
           }
         }
       }

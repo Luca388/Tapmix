@@ -2,9 +2,10 @@ import CoreAudio
 import SwiftUI
 
 /// macOS 제어 센터의 "사운드" 메뉴와 같은 모양의 출력 섹션:
-/// 볼륨 슬라이더 / 출력 장치 목록 / 사운드 설정…
+/// 볼륨 슬라이더 / 출력 장치 목록 (단일 선택 + 전체 다중 출력) / 사운드 설정…
 struct OutputSectionView<Accessory: View>: View {
     let output: OutputDeviceController
+    let monitor: AudioProcessMonitor
     let bluetooth: BluetoothAudioMonitor
     @ViewBuilder let accessory: Accessory
 
@@ -23,32 +24,61 @@ struct OutputSectionView<Accessory: View>: View {
             .padding(.top, 12)
             .padding(.bottom, 10)
 
-            volumeRow
-                .padding(.horizontal, 14)
+            // 단일 출력일 때는 상단에 제어 센터 스타일 메인 볼륨 슬라이더를 두고,
+            // 전체 다중 출력 중에는 각 활성 장치 행 아래에서 기기별 하드웨어 볼륨을 개별 조절한다.
+            if !monitor.isGlobalMultiOutputActive {
+                volumeRow
+                    .padding(.horizontal, 14)
 
-            Divider()
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
+                Divider()
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 8)
+            } else {
+                Divider()
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+            }
 
-            Text("Output")
-                .font(.subheadline)
-                .fontWeight(.semibold)
-                .foregroundStyle(.secondary)
+            outputHeader
                 .padding(.horizontal, 14)
                 .padding(.bottom, 4)
 
             VStack(spacing: 2) {
                 ForEach(output.devices) { device in
                     let pairedInfo = bluetooth.device(forHALUID: device.uid, name: device.name)
+                    let isPrimary = device.id == output.selectedID
+                    let isMultiActive = monitor.isGlobalMultiOutputActive
+                    let isActive = isMultiActive ? monitor.isInGlobalMultiOutput(uid: device.uid) : isPrimary
+                    let showMultiToggle = output.devices.count > 1 && (isMultiActive || !isPrimary)
+
                     OutputDeviceRow(
                         symbolName: pairedInfo?.symbolName ?? device.symbolName,
                         title: device.name,
-                        isSelected: device.id == output.selectedID,
-                        isConnecting: false
-                    ) {
-                        output.select(deviceID: device.id)
-                    }
+                        isSelected: isActive,
+                        isPrimaryBadge: isMultiActive && isPrimary,
+                        isConnecting: false,
+                        multiToggleState: showMultiToggle ? (isActive ? .included : .available) : .hidden,
+                        inlineVolume: isMultiActive && isActive ? output.volumeState(for: device.id) : nil,
+                        volumeLimit: output.volumeLimit,
+                        onSelect: {
+                            monitor.switchOutputDevice(toUID: device.uid, name: device.name) {
+                                output.select(deviceID: device.id)
+                            }
+                        },
+                        onToggleMulti: {
+                            monitor.toggleGlobalMultiOutput(uid: device.uid)
+                        },
+                        onSetVolume: { value in
+                            output.setVolume(value, for: device.id)
+                        },
+                        onVolumeEditingChanged: { dragging in
+                            output.setVolumeDragging(dragging, for: device.id)
+                        },
+                        onToggleMute: {
+                            output.toggleMute(for: device.id)
+                        }
+                    )
                 }
 
                 ForEach(disconnectedBluetooth) { device in
@@ -56,10 +86,19 @@ struct OutputSectionView<Accessory: View>: View {
                         symbolName: device.symbolName,
                         title: device.name,
                         isSelected: false,
-                        isConnecting: bluetooth.connectingAddress == device.address
-                    ) {
-                        connect(device)
-                    }
+                        isPrimaryBadge: false,
+                        isConnecting: bluetooth.connectingAddress == device.address,
+                        multiToggleState: .hidden,
+                        inlineVolume: nil,
+                        volumeLimit: nil,
+                        onSelect: {
+                            connect(device)
+                        },
+                        onToggleMulti: {},
+                        onSetVolume: { _ in },
+                        onVolumeEditingChanged: { _ in },
+                        onToggleMute: {}
+                    )
                 }
             }
             .padding(.horizontal, 6)
@@ -84,6 +123,38 @@ struct OutputSectionView<Accessory: View>: View {
         }
         .onAppear { bluetooth.refresh() }
         .onChange(of: output.devices) { bluetooth.refresh() }
+    }
+
+    private var outputHeader: some View {
+        HStack(spacing: 6) {
+            Text("Output")
+                .font(.subheadline)
+                .fontWeight(.semibold)
+                .foregroundStyle(.secondary)
+
+            if monitor.isGlobalMultiOutputActive {
+                Text("Multi \(monitor.activeGlobalOutputUIDs.count)")
+                    .font(.caption2)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    .help("Outputting simultaneously to all selected devices. Adjust each device's hardware volume independently.")
+            }
+
+            Spacer(minLength: 4)
+
+            if monitor.isGlobalMultiOutputActive {
+                Button("Exit Multi-Output") {
+                    monitor.resetGlobalMultiOutput()
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help("Disable global multi-output and use only the primary output device")
+            }
+        }
     }
 
     private var volumeRow: some View {
@@ -134,35 +205,115 @@ struct OutputSectionView<Accessory: View>: View {
 
 // MARK: - Rows
 
-/// 원형 아이콘 + 이름. 선택된 장치는 아이콘 원이 강조색으로 채워진다.
+/// 원형 아이콘 + 이름 + (선택적) 다중 출력 토글 + (다중 출력 중) 인라인 기기별 볼륨 슬라이더.
 struct OutputDeviceRow: View {
+    enum MultiToggleState { case hidden, available, included }
+
     let symbolName: String
     let title: String
     let isSelected: Bool
+    let isPrimaryBadge: Bool
     let isConnecting: Bool
-    let action: () -> Void
+    let multiToggleState: MultiToggleState
+    let inlineVolume: OutputDeviceController.DeviceVolumeState?
+    let volumeLimit: Float?
+    let onSelect: () -> Void
+    let onToggleMulti: () -> Void
+    let onSetVolume: (Float) -> Void
+    let onVolumeEditingChanged: (Bool) -> Void
+    let onToggleMute: () -> Void
 
     @State private var isHovering = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.1))
-                Image(systemName: symbolName)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.1))
+                        Image(systemName: symbolName)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(isSelected ? Color.white : Color.primary)
+                    }
+                    .frame(width: 28, height: 28)
+
+                    Text(title)
+                        .lineLimit(1)
+
+                    if isPrimaryBadge {
+                        Text("Primary")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                            .help("Primary output device — used for app volume profiles and clock sync")
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onSelect)
+
+                if isConnecting {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    switch multiToggleState {
+                    case .hidden:
+                        EmptyView()
+                    case .available:
+                        Button(action: onToggleMulti) {
+                            Image(systemName: "plus.circle")
+                                .font(.system(size: 15))
+                                .foregroundStyle(isHovering ? Color.accentColor : Color.secondary)
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Add to global multi-output")
+                    case .included:
+                        Button(action: onToggleMulti) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Remove from global multi-output")
+                    }
+                }
             }
-            .frame(width: 28, height: 28)
 
-            Text(title)
-                .lineLimit(1)
+            if let volumeState = inlineVolume {
+                HStack(spacing: 8) {
+                    MuteButton(isMuted: volumeState.isMuted, isEnabled: volumeState.hasMuteControl, action: onToggleMute)
 
-            Spacer(minLength: 4)
+                    SystemVolumeSlider(
+                        value: Binding(get: { volumeState.volume }, set: onSetVolume),
+                        limit: volumeLimit,
+                        height: 16,
+                        onEditingChanged: onVolumeEditingChanged
+                    )
+                    .help(volumeState.hasVolumeControl
+                          ? (volumeLimit.map { String(localized: "Limit \(Int($0 * 100))%") } ?? "")
+                          : String(localized: "This device does not support system volume control"))
+                    .disabled(!volumeState.hasVolumeControl)
+                    .opacity(volumeState.hasVolumeControl ? 1 : 0.4)
 
-            if isConnecting {
-                ProgressView()
-                    .controlSize(.small)
+                    if volumeState.hasVolumeControl {
+                        PercentLabel(value: volumeState.volume)
+                    } else {
+                        Text("Fixed")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .frame(width: 36, alignment: .trailing)
+                    }
+                }
+                .padding(.leading, 38)
+                .padding(.bottom, 2)
             }
         }
         .padding(.horizontal, 8)
@@ -171,8 +322,6 @@ struct OutputDeviceRow: View {
             RoundedRectangle(cornerRadius: 6)
                 .fill(isHovering ? Color.primary.opacity(0.08) : .clear)
         )
-        .contentShape(Rectangle())
-        .onTapGesture(perform: action)
         .onHover { isHovering = $0 }
     }
 }
@@ -206,10 +355,10 @@ struct SystemVolumeSlider: View {
     @Binding var value: Float
     /// 상한이 있으면 그 위치에 눈금을 그린다
     var limit: Float? = nil
+    var height: CGFloat = 22
     var onEditingChanged: (Bool) -> Void = { _ in }
 
     @State private var isDragging = false
-    private let height: CGFloat = 22
 
     var body: some View {
         GeometryReader { geo in
