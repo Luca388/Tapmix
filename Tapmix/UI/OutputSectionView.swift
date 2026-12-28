@@ -111,6 +111,20 @@ struct OutputSectionView<Accessory: View>: View {
                     .padding(.top, 4)
             }
 
+            if bluetooth.isAccessDenied {
+                Button {
+                    BluetoothAudioMonitor.openPrivacySettings()
+                } label: {
+                    Text("Bluetooth access is off, so disconnected headphones can't be listed. Click to open Privacy settings.")
+                        .multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.top, 4)
+            }
+
             Divider()
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
@@ -194,6 +208,8 @@ struct OutputSectionView<Accessory: View>: View {
     }
 
     private func connect(_ device: BluetoothAudioDevice) {
+        // 다른 기기 연결이 진행 중이면 그 기기의 "나타나면 선택" 대기를 덮어쓰지 않는다
+        guard bluetooth.connectingAddress == nil else { return }
         output.selectWhenConnected(device) {
             bluetooth.finishConnecting()
         }
