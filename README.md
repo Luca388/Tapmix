@@ -72,7 +72,7 @@ Automatic updates:
 ### Replacing the macOS Sound Menu
 
 - The upper section mirrors Control Center's Sound menu: system volume slider, output device list (accent-colored circle for the selected device), and a link to Sound Settings.
-- Paired but disconnected headphones/AirPods also appear (via `IOBluetooth` paired cache, no polling). Clicking one initiates a connection and switches the default output as soon as the device appears in HAL.
+- Paired but disconnected headphones/AirPods also appear, but only while they are nearby and connectable: Tapmix scans BLE advertisements while the popover or window is open (AirPods show up when the case lid is open and disappear about 10 seconds after it closes). Clicking one initiates a connection and switches the default output as soon as the device appears in HAL.
 - Battery indicators and AirPods submenus (ANC, etc.) are intentionally omitted.
 - The menu bar icon uses a mixer fader glyph (`slider.vertical.3`) to stay distinct from the system speaker icon.
 - The top AirPlay button uses macOS's system AirPlay picker (`AVRoutePickerView`), since public Core Audio APIs do not expose AirPlay receivers. Selecting a receiver creates an AirPlay HAL device and Tapmix rebuilds taps automatically.
@@ -137,7 +137,7 @@ Tapmix/
     AudioProcessMonitor.swift    App grouping, tap lifecycle, volume/mute, per-device profiles, multi-output routing
     ProcessTap.swift             Multi-device aggregate + seamless tap attach/handoff/detach + IOProc (gain/clip/peak)
     OutputDeviceController.swift Output device list/selection, per-device hardware volume ('vmvc')/mute, volume cap
-    BluetoothAudioMonitor.swift  Paired Bluetooth audio device lookup & one-click connect (IOBluetooth)
+    BluetoothAudioMonitor.swift  Paired Bluetooth audio device lookup, nearby detection (CoreBluetooth) & one-click connect (IOBluetooth)
     AudioCapturePermission.swift TCC audio capture permission preflight/request (dlsym)
     PropertyListener.swift       Closure wrapper for Core Audio property change listeners
   UI/

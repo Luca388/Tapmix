@@ -135,7 +135,11 @@ struct OutputSectionView<Accessory: View>: View {
             .padding(.horizontal, 6)
             .padding(.bottom, 6)
         }
-        .onAppear { bluetooth.refresh() }
+        .onAppear {
+            bluetooth.refresh()
+            bluetooth.beginProximityScan()
+        }
+        .onDisappear { bluetooth.endProximityScan() }
         .onChange(of: output.devices) { bluetooth.refresh() }
     }
 
@@ -200,10 +204,12 @@ struct OutputSectionView<Accessory: View>: View {
         }
     }
 
-    /// 페어링은 됐지만 지금 오디오 장치로 연결되어 있지 않은 헤드폰/AirPods
+    /// 페어링은 됐지만 지금 오디오 장치로 연결되어 있지 않은 헤드폰/AirPods 중 근처에서 잡히는 것.
+    /// 꺼져 있거나 케이스에 들어 있는 기기는 눌러도 연결되지 않으므로 보여 주지 않는다.
     private var disconnectedBluetooth: [BluetoothAudioDevice] {
         bluetooth.devices.filter { paired in
-            !output.devices.contains { paired.matches(halUID: $0.uid, halName: $0.name) }
+            bluetooth.isNearby(paired)
+                && !output.devices.contains { paired.matches(halUID: $0.uid, halName: $0.name) }
         }
     }
 

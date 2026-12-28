@@ -72,7 +72,7 @@ macOS 앱별 음량 조절기. Core Audio **Process Tap** API 기반이라 커�
 ### macOS 사운드 메뉴 대신 쓰기
 
 - 팝오버 위쪽은 제어 센터의 "사운드" 메뉴와 같은 구성이다: 시스템 볼륨 슬라이더, 출력 장치 목록(선택된 장치는 강조색 원), "사운드 설정…".
-- 페어링만 되어 있고 연결되지 않은 헤드폰/AirPods 도 목록에 나온다 (`IOBluetooth` 페어링 목록, 폴링 없음). 클릭하면 연결한 뒤 HAL 에 장치가 나타나는 즉시 기본 출력으로 전환한다.
+- 페어링만 되어 있고 연결되지 않은 헤드폰/AirPods 는 근처에서 잡혀 연결할 수 있을 때만 목록에 나온다. 팝오버나 창이 열려 있는 동안 BLE 광고를 스캔한다 (AirPods 는 케이스 뚜껑을 열면 나타나고, 닫으면 10초쯤 뒤 사라진다). 클릭하면 연결한 뒤 HAL 에 장치가 나타나는 즉시 기본 출력으로 전환한다.
 - 배터리 표시와 AirPods 하위 메뉴(노이즈 캔슬링 등)는 넣지 않았다.
 - 메뉴바 아이콘은 믹서 페이더 모양(`slider.vertical.3`)이라 시스템 사운드 아이콘과 구분된다.
 - 상단 AirPlay 버튼은 시스템 AirPlay 메뉴(`AVRoutePickerView`)를 띄운다. 공개 Core Audio API 로는 AirPlay 수신기 목록을 얻을 수 없어 시스템 뷰를 빌려 쓰며, 수신기를 고르면 HAL 에 장치가 생기고 탭이 자동으로 재구성된다.
@@ -137,7 +137,7 @@ Tapmix/
     AudioProcessMonitor.swift    앱 단위 그룹핑, 탭 생명주기, 볼륨/음소거, 장치별 프로필, 다중 출력 라우팅
     ProcessTap.swift             다중 출력 aggregate + 무중단 탭 연결/교체/해제 + IOProc (게인·클리핑·피크)
     OutputDeviceController.swift 출력 장치 목록/선택, 장치별 하드웨어 볼륨('vmvc')/음소거, 볼륨 상한
-    BluetoothAudioMonitor.swift  페어링된 블루투스 오디오 기기 조회 및 원클릭 연결 (IOBluetooth)
+    BluetoothAudioMonitor.swift  페어링된 블루투스 오디오 기기 조회, 근처 감지 (CoreBluetooth), 원클릭 연결 (IOBluetooth)
     AudioCapturePermission.swift TCC 오디오 캡처 권한 preflight/request (dlsym)
     PropertyListener.swift       AudioObject 프로퍼티 변경 알림 래퍼
   UI/
